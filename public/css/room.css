@@ -1688,6 +1688,33 @@ iframe.present-project {
   color: var(--muted);
   margin-top: 0.2rem;
 }
+.boards-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--s2) 55%, var(--s1));
+}
+.boards-layer > .sec-sub { margin: 0; }
+.boards-empty {
+  margin: 0;
+  padding: 0.6rem 0.7rem;
+  border: 1px dashed var(--line-2);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--s1) 78%, transparent);
+  line-height: 1.45;
+}
+.team-board-layer {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--g-content) 28%, var(--line));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--g-content) 9%, var(--s1)), var(--s1) 80%);
+}
+.team-board-copy { display: flex; flex-direction: column; gap: 0.35rem; }
+.team-board-copy .sec-sub { margin: 0; color: var(--text); }
+.team-board-copy p { margin: 0; line-height: 1.45; }
 
 /* Compact waiting-room strip in People panel */
 .shade.wait-box {

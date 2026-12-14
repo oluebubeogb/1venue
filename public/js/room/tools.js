@@ -478,10 +478,13 @@ export function buildTools(R) {
       box.append(h('div', { class: 'tool-hero', 'data-group': 'content' }, h('b', null, 'Your personal board'), note(R.myBoardRef ? `“${R.myBoardRef.title}” · autosaves to My boards. Share it and others watch live.` : 'Only you draw on it. Pages, pencil, pen, airbrush, images and .mwb files. Share it and others watch live.'),
         h('div', { class: 'row gap-s wrap' }, btn('pen', 'Open my board', () => R.openMyBoard(), { group: 'content', cls: 'primary' }), btn(sharing ? 'eyeOff' : 'eye', sharing ? 'Stop sharing' : 'Share live', () => R.shareBoard(!sharing), { group: 'content' }), state.user ? btn('folder', 'Open saved board', () => { R.openSavedBoard(); }, { group: 'content' }) : null)));
       const others = R.boards.filter((b) => b.ownerId !== R.me.id);
-      box.append(h('div', { class: 'sec-sub' }, `Boards shared in this room (${others.length})`));
-      others.forEach((b) => box.append(h('button', { class: 'list-item', onclick: () => R.viewBoard(b.ownerId) }, h('span', { class: 'ico-tile sm', 'data-group': 'content', html: icon('board', { size: 16 }) }), h('div', { class: 'grow' }, h('b', null, `${b.name}’s board`), h('div', { class: 'tiny muted' }, 'Live · ' + timeAgo(b.at))), h('span', { html: icon('chevronRight', { size: 16 }) }))));
-      if (!others.length) box.append(note('Nobody else is sharing a board right now.'));
-      box.append(h('div', { class: 'sec-sub' }, 'Team board'), note('A board everyone in the room can draw on together.'), btn('users', 'Open team board', () => R.openTeamBoard(), { group: 'content' }));
+      const shared = h('section', { class: 'boards-layer' }, h('div', { class: 'sec-sub' }, `Boards shared in this room (${others.length})`));
+      others.forEach((b) => shared.append(h('button', { class: 'list-item', onclick: () => R.viewBoard(b.ownerId) }, h('span', { class: 'ico-tile sm', 'data-group': 'content', html: icon('board', { size: 16 }) }), h('div', { class: 'grow' }, h('b', null, `${b.name}’s board`), h('div', { class: 'tiny muted' }, 'Live · ' + timeAgo(b.at))), h('span', { html: icon('chevronRight', { size: 16 }) }))));
+      if (!others.length) shared.append(h('p', { class: 'boards-empty tiny muted' }, 'Nobody else is sharing a board right now.'));
+      const team = h('section', { class: 'boards-layer team-board-layer' },
+        h('div', { class: 'team-board-copy' }, h('div', { class: 'sec-sub' }, 'Team board'), h('p', { class: 'tiny muted' }, 'A board everyone in the room can draw on together.')),
+        btn('users', 'Open team board', () => R.openTeamBoard(), { group: 'content', cls: 'sm' }));
+      box.append(shared, team);
       return box;
     },
     present() {
