@@ -61,9 +61,22 @@ a{color:${BLUE}}
   .t3{color:#8D9AB8!important}
   .rule{border-color:#24304F!important}
   .lnk{color:#8FB2FF!important}
+  .shell *{color:#E2E8F0!important}
+  .shell .t1{color:#F2F5FF!important}
+  .shell .t2{color:#B9C4DE!important}
+  .shell .t3{color:#A7B3CC!important}
+  .shell a,.shell .lnk{color:#8FB2FF!important}
+  .shell .btn a{color:#FFFFFF!important}
 }
 [data-ogsc] .t1{color:#F2F5FF!important}
 [data-ogsc] .t2{color:#B9C4DE!important}
+[data-ogsc] .t3{color:#A7B3CC!important}
+[data-ogsc] .shell *{color:#E2E8F0!important}
+[data-ogsc] .shell .t1{color:#F2F5FF!important}
+[data-ogsc] .shell .t2{color:#B9C4DE!important}
+[data-ogsc] .shell .t3{color:#A7B3CC!important}
+[data-ogsc] .shell a,[data-ogsc] .shell .lnk{color:#8FB2FF!important}
+[data-ogsc] .shell .btn a{color:#FFFFFF!important}
 `;
 
 /**

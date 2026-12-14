@@ -213,6 +213,7 @@ function scriptureView(R, corpus = 'bible') {
   const draft = () => (isQuran ? R.quranDraft : R.bibleDraft) || '';
   const setDraft = (v) => { if (isQuran) R.quranDraft = v; else R.bibleDraft = v; };
   const trIdOf = () => R.corpusTr(corpus);
+  let resolvedQuery = '', resolvedReference = '';
   const ref = h('input', { class: 'input sm grow', placeholder: isQuran ? 'Al-Ikhlas, Al-Fatihah 1, 2:255, family\u2026' : 'John 3:16, family, hope, \u201ca man shall leave\u2026\u201d', value: draft(), 'aria-label': isQuran ? 'Ayah or topic' : 'Verse or topic', oninput: (e) => { setDraft(e.target.value); } });
   const tr = translationSelect(shared ? R.scrTr() : trIdOf(), (v) => {
     if (shared && canShow) R.showScripture(shared.reference, { translation: v }); // live: everyone follows
@@ -221,7 +222,21 @@ function scriptureView(R, corpus = 'bible') {
   }, { compact: true, corpus });
   const ib = (ic, label, run, cls = '') => h('button', { class: `scr-ib ${cls}`, type: 'button', title: label, 'data-tip': label, 'aria-label': label, onclick: run, html: icon(ic, { size: 15 }) });
   const out = h('div', { class: 'scripture-preview scr-read' });
-  const showNow = () => { const q = ref.value.trim() || shared?.reference; if (q) R.showScripture(q, { translation: trIdOf(), mode: shared?.mode || 'side' }); };
+  const showNow = async () => {
+    const q = ref.value.trim() || shared?.reference;
+    if (!q) return;
+    let reference = resolvedQuery === q ? resolvedReference : '';
+    if (!reference) {
+      try {
+        const passage = await api(`/api/books/passage?ref=${encodeURIComponent(q)}&t=${encodeURIComponent(trIdOf())}`);
+        reference = passage.reference || q;
+      } catch {
+        toast('Preview a scripture reference first, then share it with everyone.', { icon: 'bookOpen', group: 'faith' });
+        return;
+      }
+    }
+    R.showScripture(reference, { translation: trIdOf(), mode: shared?.mode || 'side' });
+  };
   function openHit(x) {
     ref.value = x.reference || x; setDraft(ref.value); preview();
   }
@@ -258,6 +273,7 @@ function scriptureView(R, corpus = 'bible') {
     const trId = trIdOf();
     try {
       const p = await api(`/api/books/passage?ref=${encodeURIComponent(q)}&t=${trId}`);
+      resolvedQuery = q; resolvedReference = p.reference || q;
       const head = h('div', { class: 'row between', style: { alignItems: 'center', gap: '.4rem' } },
         h('b', { class: 'small' }, `${p.reference} \u00b7 ${p.translation?.short || ''}`),
         makeListenBtn(() => ({ verses: p.verses, lang: p.translation?.lang, translation: trId }), { headers: R.headers() }));
@@ -266,9 +282,11 @@ function scriptureView(R, corpus = 'bible') {
       try {
         const r = await api('/api/ai/scripture', { method: 'POST', headers: R.headers(), body: { query: q, translation: trId, corpus } });
         if (!(r.refs || []).length) {
+          resolvedQuery = ''; resolvedReference = '';
           out.replaceChildren(h('p', { class: 'muted small' }, 'No matching passages. Try a reference or topic like \u201cfamily\u201d, \u201chope\u201d.'));
           return;
         }
+        resolvedQuery = q; resolvedReference = r.refs[0].reference || '';
         out.replaceChildren(
           h('div', { class: 'tiny muted', style: { marginBottom: '.35rem' } }, `${isQuran ? 'Qur\u2019an' : 'Bible'} topic matches`),
           h('div', { class: 'scr-hits col', style: { gap: '.55rem' } }, ...(r.refs || []).map(hitRow)),
@@ -527,11 +545,12 @@ export function buildTools(R) {
     sounds() {
       const box = h('div', { class: 'stack' });
       const off = R.security.sounds === false && !R.isMod();
-      add(box, h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
+      const canPlay = R.isMod() || !R.stage.enabled || R.isSpeaker(R.me.id);
+      add(box, canPlay ? h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
         h('button', { class: 'sound-play', type: 'button', disabled: off, 'aria-label': `Play ${sd.label} for everyone`, onclick: () => R.playRoomSound(sd.id) }, h('span', { class: 'em' }, sd.emoji), h('b', null, sd.label)),
-        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Preview just for me', 'aria-label': `Preview ${sd.label}`, onclick: () => playSound(sd.id, { force: true }), html: icon('headphones', { size: 14 }) })))),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Preview just for me', 'aria-label': `Preview ${sd.label}`, onclick: () => playSound(sd.id, { force: true }), html: icon('headphones', { size: 14 }) })))) : note('Room sounds are available to hosts and speakers.'),
         row(soundsMuted() ? 'volumeX' : 'volume', 'Mute sounds for me', 'Others still hear them', sw(soundsMuted(), (v) => { setSoundsMuted(v); R.panel.render(); })),
-        R.isMod() ? row('shield', 'Allow everyone to play sounds', 'Off = only hosts and moderators', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
+        R.isMod() ? row('shield', 'Allow room sounds', 'Hosts and speakers can play sounds when enabled', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
         note(off ? 'The host has turned sounds off for this room.' : 'Plays for everyone in the room. One sound every few seconds per person. Tip: type “applause” or “sounds” in the command bar or chat.'));
       return box;
     },
@@ -577,7 +596,7 @@ export function buildTools(R) {
         if (R.me.role === 'host') box.append(btn('sparkles', 'Open backstage', () => R.send('breakout-open-backstage', {}), { group: 'people', cls: 'block' }));
         box.append(btn('x', 'Close all rooms', () => R.send('breakout-close', {}), { cls: 'danger block' }));
         b.rooms.forEach((room) => box.append(h('div', { class: 'shade', 'data-group': 'people' }, h('div', { class: 'row' }, h('b', { class: 'grow' }, room.name + (room.backstage ? ' · ticket perk' : '')), (R.isMod() || (room.backstage && R.me.ticket && R.me.ticket.perks && R.me.ticket.perks.backstage) || !room.backstage) ? btn('login', 'Visit', () => { if (room.backstage) R.send('breakout-join', { roomId: room.id }); else R.joinBreakout && R.joinBreakout(room); }, { cls: 'xs' }) : null),
-          ...room.participantIds.map((pid) => { const p = R.p(pid); return h('div', { class: 'person' }, h('span', { class: 'grow' }, p ? p.name : pid), h('select', { class: 'input sm', onchange: (e) => R.send('breakout-move', { targetId: pid, roomId: e.target.value }) }, b.rooms.map((r) => h('option', { value: r.id, selected: r.id === room.id }, r.name)))); }))));
+          ...(room.participants || room.participantIds.map((id) => ({ id, name: R.p(id)?.name || 'Participant' }))).map((person) => { const pid = person.id; return h('div', { class: 'person' }, h('span', { class: 'grow ellipsis' }, person.name || R.p(pid)?.name || 'Participant'), h('select', { class: 'input sm', onchange: (e) => R.send('breakout-move', { targetId: pid, roomId: e.target.value }) }, b.rooms.map((r) => h('option', { value: r.id, selected: r.id === room.id }, r.name)))); }))));
       }
       return box;
     },

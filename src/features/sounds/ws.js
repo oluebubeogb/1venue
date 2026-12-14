@@ -17,6 +17,7 @@ module.exports = {
   id: 'sounds',
   register(ctx) {
     const { isModerator } = require('../../lib/permissions');
+    const stage = require('../../venue/stage');
     ctx.onWs('sound', ({ msg, participantId, meeting, meetingCode }) => {
       const p = meeting.participants.get(participantId);
       if (!p || p.status !== 'ACTIVE') return;
@@ -24,6 +25,8 @@ module.exports = {
       if (!SOUND_IDS.has(id)) return;
       const mod = isModerator(p);
       const err = (error) => ctx.sendToParticipant(participantId, { type: 'sound-denied', error });
+      const st = stage.ensure(meeting);
+      if (!mod && st.enabled && !st.speakers.has(participantId)) return err('Room sounds are for hosts and speakers');
       if (!mod && meeting.settings && meeting.settings.sounds === false) return err('The host has turned off sounds');
       if (!mod && tooSoon('p' + participantId, PER_PERSON_MS)) return err('Easy - one sound every few seconds');
       if (tooSoon('r' + meetingCode, mod ? 800 : PER_ROOM_MS)) return err('Another sound just played');

@@ -1,0 +1,1 @@
+ALTER TABLE poll_votes ADD COLUMN IF NOT EXISTS voter_name TEXT;

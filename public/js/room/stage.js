@@ -146,7 +146,7 @@ export function createStage(R) {
     }
     if (R.projectShare) return ['project:' + R.projectShare.projectId + ':' + (R.projectShare.fileId || '')];
     if (R.content) return ['content:' + R.content.type + ':' + (R.content.videoId || R.content.url) + ':' + R.content.remoteHolderId];
-    if (R.timeline.slideshow || R.timelineView) return R.timeline.items.length ? ['timeline'] : null;
+    if (R.timelineView || (R.timeline.slideshow && !R.timelineDismissed)) return R.timeline.items.length ? ['timeline'] : null;
     if (R.scripture && R.scripture.mode === 'stage') return ['scripture:' + R.scripture.reference + ':' + R.scripture.at];
     return null;
   }
@@ -282,7 +282,8 @@ export function createStage(R) {
     const tl = R.timeline; const i = Math.min(tl.selected || 0, tl.items.length - 1); const it = tl.items[i];
     const go = (d) => { const n = (i + d + tl.items.length) % tl.items.length; tl.selected = n; if (R.isMod() && tl.slideshow) R.send('screen-timeline-select', { index: n }); render(true); };
     present.append(h('div', { class: 'present-head' }, I('timeline'), h('b', { class: 'grow' }, `Slide ${i + 1} of ${tl.items.length}`), tl.slideshow ? h('span', { class: 'pill live' }, 'Slideshow') : null,
-      !tl.slideshow ? closeBtn('Close', () => { R.timelineView = false; render(true); }) : R.isMod() ? closeBtn('End slideshow', () => R.send('screen-timeline-slideshow', { on: false })) : null),
+      closeBtn('Close snapshot', () => { R.timelineView = false; R.timelineDismissed = !!tl.slideshow; render(true); }),
+      R.isMod() && tl.slideshow ? closeBtn('End slideshow', () => R.send('screen-timeline-slideshow', { on: false })) : null),
     h('div', { class: 'present-body' }, h('img', { src: it.dataUrl, alt: it.title || 'Slide', class: 'present-img' })),
     (!tl.slideshow || R.isMod()) ? h('div', { class: 'present-tools' }, h('button', { class: 'icon-btn glass', onclick: () => go(-1), html: icon('chevronLeft') }), h('button', { class: 'icon-btn glass', onclick: () => go(1), html: icon('chevronRight') })) : null);
   }
@@ -324,20 +325,23 @@ export function createStage(R) {
   }
   function buildTeamBoard() {
     const toStroke = (s) => ({ ...s, tool: s.tool || (s.erase ? 'eraser' : 'pen') });
-    const b = createBoard({ strokes: (R.teamStrokes || []).map(toStroke), pages: false, upload: null,
-      onChange: (bd, info) => { if (info.type !== 'stroke') return; const s = info.stroke; (R.teamStrokes ||= []).push({ ...s, erase: s.tool === 'eraser' }); R.send('wb-stroke', { id: s.id, tool: s.tool, points: s.points, color: s.color, width: s.width, erase: s.tool === 'eraser' }); } });
-    R.teamBoard = { set strokes(v) { b.strokes = (v || []).map(toStroke); }, append: (list) => b.append(list.map(toStroke)) };
-    const bar = boardToolbar(b, { tools: ['pencil', 'pen', 'brush', 'eraser'], files: false, pages: false, history: false, clear: false, title: () => 'team-board', compact: true });
+    const doc = R.teamDoc || { version: 2, bg: 'dots', activePage: 0, pages: [{ strokes: (R.teamStrokes || []).map(toStroke), texts: [], images: [] }] };
+    const b = createBoard({ doc, upload: (f) => uploadFile(f, { purpose: 'whiteboard', headers: R.headers() }),
+      onChange: (bd) => { R.teamDoc = bd.doc; R.teamStrokes = bd.doc.pages[0]?.strokes || []; R.send('wb-document', { doc: bd.doc }); },
+      onPage: () => bar && bar.sync() });
+    R.teamBoard = b; R.teamBoardCapture = () => b.png(); R.send('wb-sync', {});
+    const bar = boardToolbar(b, { files: true, pages: true, history: true, clear: false, refine: true, title: () => 'team-board', compact: true });
     const unbind = boardKeys(b, bar);
-    present.append(h('div', { class: 'present-head', 'data-group': 'content' }, I('users'), h('b', { class: 'grow' }, 'Team board'), h('span', { class: 'tiny muted' }, 'Everyone can draw'),
+    present.append(h('div', { class: 'present-head', 'data-group': 'content' }, I('users'), h('b', { class: 'grow' }, 'Team board'), h('span', { class: 'tiny muted' }, 'Everyone can edit'),
       R.isMod() ? h('button', { class: 'btn sm ghost', onclick: async () => { if (await confirmDlg('Clear the team board for everyone?', { ok: 'Clear', danger: true })) R.send('wb-clear', {}); }, html: icon('trash', { size: 14 }) + '<span>Clear</span>' }) : null, closeBtn('Close', () => { R.stageView = null; render(true); })),
     bar, h('div', { class: 'present-body board-wrap' }, b.el));
-    presentCleanup = () => { unbind(); b.destroy(); R.teamBoard = null; };
+    presentCleanup = () => { unbind(); b.destroy(); R.teamBoard = null; R.teamBoardCapture = null; };
   }
   function buildMyBoard() {
     const ref = R.myBoardRef;
     const b = createBoard({ doc: R.myBoard, upload: (f) => uploadFile(f, { purpose: 'whiteboard', headers: R.headers() }),
       onChange: (bd, info) => { R.myBoard = bd.doc; R.saveMyBoard(); R.sendBoardFrame(info); }, onPage: () => bar && bar.sync() });
+    R.myBoardCapture = () => b.png();
     R.myBoard = b.doc;
     const bar = boardToolbar(b, { title: () => (R.myBoardRef && R.myBoardRef.title) || 'my-board', compact: true });
     const unbind = boardKeys(b, bar);
@@ -349,7 +353,7 @@ export function createStage(R) {
       h('button', { class: `btn sm ${R.boardSharing ? 'ghost' : 'primary'}`, 'data-group': 'content', onclick: () => { R.shareBoard(!R.boardSharing); render(true); }, html: icon(R.boardSharing ? 'eyeOff' : 'eye', { size: 14 }) + `<span>${R.boardSharing ? 'Stop sharing' : 'Share live'}</span>` }),
       closeBtn('Close', () => { R.stageView = null; render(true); })),
     bar, h('div', { class: 'present-body board-wrap' }, b.el));
-    presentCleanup = () => { unbind(); b.destroy(); };
+    presentCleanup = () => { unbind(); b.destroy(); R.myBoardCapture = null; };
   }
   function buildViewBoard(ownerId) {
     const info = R.boards.find((x) => x.ownerId === ownerId);

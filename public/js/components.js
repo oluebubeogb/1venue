@@ -239,7 +239,7 @@ export function postCard(p, { onDelete } = {}) {
         h('a', { class: 'name', href: profilePath(p.author), 'data-link': '' }, p.author.name),
         verifiedDot(p.author),
         kind
-          ? h('span', { class: 'feed-post-kind muted small', html: icon(kind[1], { size: 13, cls: 'inline' }) + ' ' + kind[0] })
+          ? h('span', { class: 'feed-post-kind muted small', html: icon(kind[1], { size: 13, cls: 'inline' }) + ' ' + (p.kind === 'event_live' && p.event && p.event.status !== 'live' && !p.event.live ? 'was live' : kind[0]) })
           : null,
         h('span', { class: 'faint small' }, (kind ? ' · ' : '') + timeAgo(p.createdAt))),
       menuBtn),

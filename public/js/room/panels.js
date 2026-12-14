@@ -74,6 +74,7 @@ export function createPanel(R) {
     const f = body.querySelector('[data-focus]');
     if (f && R.focusNext) {
       if (document.activeElement !== f) f.focus({ preventScroll: true });
+      if (f.matches('textarea') && Number.isInteger(R.qaCaret)) f.setSelectionRange(R.qaCaret, R.qaCaret);
       R.focusNext = false;
     }
   }
@@ -369,20 +370,21 @@ export function createPanel(R) {
       const total = Math.max(1, p.tally.reduce((a, b) => a + b, 0));
       const voted = (p.mine || []).length > 0, closed = p.status === 'closed';
       const show = voted || closed || R.isMod();
-      let picks = new Set();
+      let picks = new Set(p.mine || []);
       const opts = h('div', { class: 'poll-opts' }, p.options.map((o, i) => {
         const pct = Math.round((p.tally[i] / total) * 100);
-        const b = h('button', { class: `poll-opt${(p.mine || []).includes(i) ? ' mine' : ''}`, type: 'button', disabled: closed || (voted && !p.multi), style: { '--pct': show ? pct + '%' : '0%' },
-          onclick: () => { if (p.multi) { picks.has(i) ? picks.delete(i) : picks.add(i); b.classList.toggle('picked'); } else R.send('poll-vote', { pollId: p.id, choices: [i] }); } },
+        const b = h('button', { class: `poll-opt${(p.mine || []).includes(i) ? ' mine picked' : ''}`, type: 'button', disabled: closed, style: { '--pct': show ? pct + '%' : '0%' },
+          onclick: () => { if (p.multi) { picks.has(i) ? picks.delete(i) : picks.add(i); b.classList.toggle('picked', picks.has(i)); b.classList.toggle('mine', picks.has(i)); } else R.send('poll-vote', { pollId: p.id, choices: [i] }); } },
         h('span', { class: 'grow' }, o), show ? h('b', null, pct + '%') : null);
-        return b;
+        const names = !p.anonymous ? (p.voterNames?.[i] || []) : [];
+        return names.length ? h('div', { class: 'poll-choice', style: { display: 'grid', gap: '.25rem' } }, b, h('div', { class: 'poll-voters tiny muted', style: { padding: '0 .75rem .35rem' }, 'aria-label': `Voted for ${o}` }, `Voted by: ${names.join(', ')}`)) : b;
       }));
       const shareBtn = h('button', { class: 'icon-btn sm', 'data-tip': 'Share to timeline', type: 'button', onclick: () => R.shareCardToTimeline('poll', p), html: icon('share', { size: 14 }) });
       box.append(h('div', { class: 'poll card', 'data-group': 'engage' },
         h('div', { class: 'poll-head' }, h('b', { class: 'grow poll-title' }, p.question), h('span', { class: 'status-tag' }, closed ? 'CLOSED' : 'LIVE'), shareBtn),
         h('div', { class: 'tiny muted' }, `${p.voters} vote${p.voters === 1 ? '' : 's'}${p.multi ? ' · pick any' : ''}${p.anonymous ? ' · anonymous' : ''}`),
         opts,
-        p.multi && !voted && !closed ? btn('check', 'Submit vote', () => picks.size && R.send('poll-vote', { pollId: p.id, choices: [...picks] }), { cls: 'sm', group: 'engage' }) : null,
+        p.multi && !closed ? btn('check', voted ? 'Update vote' : 'Submit vote', () => picks.size && R.send('poll-vote', { pollId: p.id, choices: [...picks] }), { cls: 'sm', group: 'engage' }) : null,
         R.isMod() && !closed ? btn('lock', 'Close poll', () => R.send('poll-close', { pollId: p.id }), { cls: 'sm ghost' }) : null
       ));
     });
@@ -409,9 +411,9 @@ export function createPanel(R) {
   }
   function qaView() {
     const box = h('div', { class: 'stack' });
-    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Ask the speakers a question…', maxlength: 400 });
+    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Ask the speakers a question…', maxlength: 400, 'data-focus': '', value: R.qaDraft || '', oninput: (e) => { R.qaDraft = e.target.value; R.qaCaret = e.target.selectionStart; } });
     const anon = h('input', { type: 'checkbox' });
-    box.append(h('div', { class: 'compose-card' }, ta, h('div', { class: 'row' }, h('label', { class: 'row gap-xs tiny grow' }, anon, 'Ask anonymously'), btn('send', 'Ask', () => { if (ta.value.trim()) { R.send('qa-ask', { body: ta.value.trim(), anonymous: anon.checked }); ta.value = ''; } }, { cls: 'sm primary', group: 'engage' }))));
+    box.append(h('div', { class: 'compose-card' }, ta, h('div', { class: 'row' }, h('label', { class: 'row gap-xs tiny grow' }, anon, 'Ask anonymously'), btn('send', 'Ask', () => { if (ta.value.trim()) { R.send('qa-ask', { body: ta.value.trim(), anonymous: anon.checked }); ta.value = ''; R.qaDraft = ''; R.qaCaret = 0; } }, { cls: 'sm primary', group: 'engage' }))));
     const order = { live: 0, open: 1, answered: 2, dismissed: 3 };
     const qs = [...R.data.questions].filter((q) => q.status !== 'dismissed' || R.isMod()).sort((a, b) => (order[a.status] - order[b.status]) || ((b.priority ? 1 : 0) - (a.priority ? 1 : 0)) || (b.upvotes - a.upvotes));
     if (!qs.length) box.append(h('div', { class: 'empty sm' }, I('question', 28), h('p', null, 'No questions yet - be the first.')));

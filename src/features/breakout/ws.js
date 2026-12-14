@@ -9,7 +9,16 @@ module.exports = {
     function emitBreakouts(meeting, meetingCode) {
       broadcast(meetingCode, {
         type: 'breakout-state',
-        breakouts: meeting.breakouts || null,
+        breakouts: meeting.breakouts ? {
+          ...meeting.breakouts,
+          rooms: (meeting.breakouts.rooms || []).map((room) => ({
+            ...room,
+            participants: (room.participantIds || []).map((id) => {
+              const p = meeting.participants.get(id);
+              return p ? { id, name: p.name } : { id, name: 'Participant' };
+            }),
+          })),
+        } : null,
       });
     }
 
