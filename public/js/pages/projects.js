@@ -54,7 +54,9 @@ function createSheet({ onCreated, remaining, cap }) {
     h('option', { value: 'public' }, 'Public — anyone can read, and can request to edit'),
   );
   const note = cap > 0
-    ? h('p', { class: 'tiny muted' }, remaining === 0 ? 'You’ve used the projects on your plan. Upgrade to add more.' : `${remaining} of ${cap} projects left on your plan.`)
+    ? h('p', { class: 'tiny muted' }, remaining === 0
+      ? h('span', null, 'You’ve used the projects on your plan. ', h('a', { href: '/billing', 'data-link': '' }, 'Upgrade'), ' to add more.')
+      : `${remaining} of ${cap} projects left on your plan.`)
     : null;
   const go = async () => {
     try {
