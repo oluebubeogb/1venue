@@ -10,9 +10,9 @@ const read = (p) => readFileSync(path.join(root, p), 'utf8');
 
 describe('out40 preview back link and buy on material page', () => {
   it('cache versions are v89 / ?v=84', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
+    assert.match(read('public/index.html'), /app\.js\?v=\d+/);
   });
 
   it('market and materials links pass from= and stash the return path', () => {

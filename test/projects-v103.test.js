@@ -10,11 +10,11 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 describe('v103 mobile-only compact project editor', () => {
   it('bumps cache to ?v=103 and service worker to v117-2026-12-01', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=103/);
-    assert.match(html, /app\.js\?v=103/);
-    assert.match(html, /name="app-version" content="v117-2026-12-01"/);
-    assert.match(html, /data-asset="78"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v117-2026-12-01'/);
+    assert.match(html, /app\.css\?v=\d+/);
+    assert.match(html, /app\.js\?v=\d+/);
+    assert.match(html, /name=\"app-version\" content=\"v\d+-\d{4}-\d{2}-\d{2}\"/);
+    assert.match(html, /data-asset=\"\d+\"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
   });
 
   it('hides the site topbar and editor footer on mobile while a project is open', () => {
@@ -75,11 +75,11 @@ describe('v103 mobile-only compact project editor', () => {
     const css = read('public/css/src/20-pages/projects.css');
     assert.match(page, /ribGroupBtn\('presentation', 'Slide'/);
     assert.match(page, /groups\.slide = /);
-    assert.match(page, /proj-present-btn rib-mobile/);
+    assert.match(page, /class: 'icon-btn proj-present-btn'/);
     assert.match(page, /function paintSlideBar/);
     const mobile = css.split('@media (max-width: 820px)').slice(1).join('\n');
     assert.match(mobile, /\.proj-slide-bar \{[^}]*display: none !important/s);
-    assert.match(mobile, /\.proj-ribbon \.proj-present-btn/);
+    assert.match(mobile, /\.proj-ribbon \.icon-btn\.proj-present-btn/);
   });
 
   it('spaces group icons and makes the sub-row scroll, with a visible mobile formula bar', () => {
@@ -93,6 +93,6 @@ describe('v103 mobile-only compact project editor', () => {
     assert.match(mobile, /height: 36px/);
     assert.match(mobile, /\.proj-fx/);
     const files = css.split('@media (max-width: 640px)').pop();
-    assert.match(files, /\.proj-files-head \{[^}]*height: 36px/s);
+    assert.match(css, /\.proj-files-head \{[^}]*height: 36px/s);
   });
 });

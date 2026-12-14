@@ -229,7 +229,7 @@ test('join and GET /api/meeting succeed after a manual-stop of sessions and work
     await sql(env, 'UPDATE credit_billing_workers SET stopped=TRUE', []);
 
     const meeting = await client(s.base, host.jar).get('/api/meeting/' + code);
-    assert.equal(meeting.status, 200, 'GET /api/meeting must not 409 after manual-stop: ' + JSON.stringify(meeting.body));
+    assert.equal(meeting.status, 200, 'GET /api/meeting must recover manual-stop: ' + JSON.stringify(meeting.body));
     assert.equal(meeting.body.name, 'Still live');
 
     const joined = await client(s.base).post('/api/join', { code, participantName: 'Guest Person' });

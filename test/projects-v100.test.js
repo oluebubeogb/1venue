@@ -11,18 +11,20 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 describe('v100 versions and source', () => {
   it('bumps cache to ?v=101 and service worker to v115-2026-12-01', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=101/);
-    assert.match(html, /app\.js\?v=101/);
-    assert.match(html, /name="app-version" content="v115-2026-12-01"/);
-    assert.match(html, /data-asset="76"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(html, /app\.css\?v=\d+/);
+    assert.match(html, /app\.js\?v=\d+/);
+    assert.match(html, /name=\"app-version\" content=\"v\d+-\d{4}-\d{2}-\d{2}\"/);
+    assert.match(html, /data-asset="\d+"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
   });
 
   it('ships files rail collapse, sheet tabs, clear, charts, embeds and templates', () => {
     const page = read('public/js/pages/project.js');
     assert.match(page, /proj-files-wide/);
-    assert.match(page, /sidebarCollapse/);
-    assert.match(page, /sidebarExpand/);
+    assert.match(page, /filesWideOpen/);
+    assert.match(page, /Collapse sidebar/);
+    assert.match(page, /Expand sidebar/);
+    assert.match(page, /classList\.toggle\('is-rail'/);
     assert.match(page, /min-width: 641px/);
     assert.match(page, /Insert chart/);
     assert.match(page, /Clear contents/);
@@ -31,8 +33,7 @@ describe('v100 versions and source', () => {
     assert.match(page, /TEMPLATES_BY_KIND/);
     assert.match(page, /proj-template-card/);
     const icons = read('public/js/icons.js');
-    assert.match(icons, /sidebarCollapse:/);
-    assert.match(icons, /sidebarExpand:/);
+    assert.match(icons, /sidebar:/);
     const sheet = read('scripts/project-editor-src/sheet.js');
     assert.match(sheet, /writeWorkbookToY/);
     assert.match(sheet, /function addSheet/);

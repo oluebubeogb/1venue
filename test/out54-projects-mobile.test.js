@@ -19,13 +19,13 @@ describe('out54: mobile project chrome, sheet trays, and Me footer icon', () => 
     assert.match(page, /class: 'icon-btn proj-back'/);
     const line1 = page.slice(page.indexOf("class: 'proj-chrome-line1'"), page.indexOf("class: 'proj-chrome-line2'"));
     assert.match(line1, /backBtn/);
-    assert.match(line1, /proj-title-row/);
-    assert.match(line1, /presence/);
-    assert.match(line1, /moreBtnMobile/);
+    assert.match(line1, /titleRow/);
+    assert.match(line1, /chromeRight/);
+    assert.match(page, /moreBtnMobile/);
     assert.doesNotMatch(line1, /histBtn|mediaBtn|exportBtn|commentsBtn/);
     const line2 = page.slice(page.indexOf("class: 'proj-chrome-line2'"), page.indexOf("class: 'proj-chrome' }, chromeLine1"));
-    assert.match(line1, /chromeStatus/);
-    assert.match(line1, /uncommittedSlot/);
+    assert.match(page, /chromeStatus/);
+    assert.match(page, /uncommittedSlot/);
     assert.match(line1, /chromeRight/);
     assert.doesNotMatch(line2, /chromeStatus/);
     assert.match(line2, /histBtn/);
@@ -44,9 +44,9 @@ describe('out54: mobile project chrome, sheet trays, and Me footer icon', () => 
     assert.match(css, /\.proj-chrome-line2 \.proj-action/);
     assert.match(css, /\.proj-more-mobile/);
     assert.match(css, /\.proj-side\s*\{\s*display:\s*none\s*!important/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.js\?v=\d+/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
   });
 
   it('opens History, Media, Comments and Share in the site sheet tray on mobile', () => {

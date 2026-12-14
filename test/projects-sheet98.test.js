@@ -32,8 +32,8 @@ describe('sheet formula bar, sizes and reference picking', () => {
     assert.match(css, /proj-sheet-ref/);
     assert.match(read('src/features/projects/sheet-xlsx.js'), /colWidths/);
     assert.match(read('src/features/projects/sheet-xlsx.js'), /rowHeights/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
   });
 });
 

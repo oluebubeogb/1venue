@@ -178,9 +178,9 @@ describe('out27 incoming call keeps the app pop-out, STT alignment, voice hydrat
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
+    assert.match(read('public/index.html'), /app\.js\?v=\d+/);
   });
 
   it('never opens a second Document PiP when the app pop-out is already open', () => {

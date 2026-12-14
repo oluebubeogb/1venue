@@ -1,5 +1,5 @@
 'use strict';
-const { client, signupPayload, fundTestWallet } = require('./helpers/server');
+const { client, signupPayload, fundTestWallet, freePort } = require('./helpers/server');
 // Graceful restart: SIGTERM snapshots live rooms instead of ending them, clients get
 // "server-restarting", and a fresh process restores the room when they reconnect.
 // Needs DATABASE_URL (skipped otherwise).
@@ -10,9 +10,14 @@ const path = require('node:path');
 const WebSocket = require('ws');
 
 const skip = !process.env.DATABASE_URL && process.env.DB_DRIVER !== 'sqlite' ? 'set DATABASE_URL' : false;
-const port = 4060 + Math.floor(Math.random() * 30);
-const base = `http://127.0.0.1:${port}`;
-const env = { ...process.env, PORT: String(port), AI_MOCK: 'true', JWT_SECRET: 'restart-test-secret', PUBLIC_URL: base, SHUTDOWN_GRACE_MS: '300' };
+let port;
+let base;
+let env;
+test.before(async () => {
+  port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  env = { ...process.env, NODE_ENV: 'test', PORT: String(port), AI_MOCK: 'true', JWT_SECRET: 'restart-test-secret', PUBLIC_URL: base, SHUTDOWN_GRACE_MS: '300' };
+});
 
 async function boot() {
   const child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env, stdio: ['ignore', 'pipe', 'pipe'] });

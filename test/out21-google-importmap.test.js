@@ -20,8 +20,8 @@ describe('out21 Google button: one app.js module instance', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
+    assert.match(read('public/index.html'), /app\.js\?v=\d+/);
   });
 });

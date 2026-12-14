@@ -41,9 +41,17 @@
   gap: 0.25rem;
   margin-left: 0.5rem;
   align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.topnav::-webkit-scrollbar { display: none; }
 .topnav a,
 .topnav-books {
+  flex: 0 0 auto;
+  white-space: nowrap;
   padding: 0.5rem 0.85rem;
   border-radius: var(--r-pill);
   font-weight: 600;

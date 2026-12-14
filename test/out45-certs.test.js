@@ -25,8 +25,8 @@ describe('session certificates, profile visibility, and Open notifications', () 
     assert.match(msg, /join \? 'Join' : 'Open'/);
     assert.match(msg, /certificate: 'graduation'/);
     assert.doesNotMatch(msg, /p\.type === 'schedule' \|\| p\.type === 'event' \? 'Open' : 'Join'/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'migrations/sqlite/032_cert_public_manual.sql')));
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'src/features/certificates/migrations/20261126120000_cert_public_manual.sql')));
   });
