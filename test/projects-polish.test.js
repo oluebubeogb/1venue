@@ -52,7 +52,8 @@ describe('project polish (invites, overlays, toolbars, import)', () => {
     assert.match(entry, /PagePagination/);
     assert.match(css, /proj-paper/);
     assert.match(css, /proj-page-skeleton/);
-    assert.match(css, /:has\(\.proj-papers\)/);
+    // v115: Word-like pages by default; Web Layout hides the paper blocks.
+    assert.match(css, /\.proj-page\[data-layout="web"\] > \.proj-papers \{ display: none; \}/);
     assert.match(css, /proj-present-btn/);
     assert.match(css, /icon-btn\.primary:hover/);
     assert.match(css, /fill: currentColor/);

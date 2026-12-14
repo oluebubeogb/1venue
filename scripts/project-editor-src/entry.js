@@ -21,6 +21,9 @@ import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed } from './extensions.js';
+import { ShapeObject } from './shape-node.js';
+import { SteadyView } from './steady-view.js';
+import { SHAPE_KINDS, SHAPE_ICONS, createShapeBox } from './shape-ui.js';
 import { createCollabProvider } from './collab-client.js';
 import { createProjectSheet } from './sheet.js';
 
@@ -143,7 +146,9 @@ export async function createProjectEditor(element, opts = {}) {
     SheetEmbed.configure({ embed: embed || {} }),
   );
   if (isSlides) extensions.push(Slide, SlideBoxAttrs);
-  else extensions.push(PagePagination);
+  extensions.push(ShapeObject, SteadyView);
+  // Docs render as Word-like pages (print layout); the plugin turns itself off in web layout.
+  if (!isSlides) extensions.push(PagePagination);
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
@@ -166,12 +171,15 @@ export async function createProjectEditor(element, opts = {}) {
       attributes: { class: 'proj-doc ProseMirror' + (isSlides ? ' proj-slides' : ''), spellcheck: 'true' },
       transformPastedHTML: cleanPasted,
     },
-    onUpdate: ({ editor: ed }) => {
-      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters() });
+    onUpdate: ({ editor: ed, transaction }) => {
+      const sync = transaction && (transaction.getMeta('y-sync') || transaction.getMeta('ySync'));
+      const remote = !!(sync && sync.isChangeOrigin && !sync.isUndoRedoOperation);
+      const local = !!(transaction && transaction.docChanged && !remote);
+      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters(), local });
     },
     onCreate: ({ editor: ed }) => {
       if (onReady) onReady(ed);
-      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters() });
+      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters(), local: false });
     },
   });
 
@@ -199,8 +207,25 @@ export async function createProjectEditor(element, opts = {}) {
   }
   function focus() { editor.commands.focus(); }
   function insertImage(src, alt = '') { editor.chain().focus().setImage({ src, alt }).run(); }
+  function insertShape(kindId) { return editor.chain().focus().insertShapeObject(kindId, { space: isSlides ? 'slide' : 'page' }).run(); }
   function insertComment(id) {
     editor.chain().focus().setMark('comment', { id }).run();
+  }
+  /** Take the comment underline off every range carrying this comment id (after the comment is deleted). */
+  function removeComment(id) {
+    if (!id || !canEdit) return 0;
+    const type = editor.schema.marks.comment;
+    if (!type) return 0;
+    const { tr, doc } = editor.state;
+    let n = 0;
+    doc.descendants((node, pos) => {
+      if (!node.isText) return;
+      for (const m of node.marks) {
+        if (m.type === type && String(m.attrs.id) === String(id)) { tr.removeMark(pos, pos + node.nodeSize, m); n += 1; }
+      }
+    });
+    if (n) editor.view.dispatch(tr);
+    return n;
   }
   function counts() {
     return { words: editor.storage.characterCount.words(), chars: editor.storage.characterCount.characters() };
@@ -228,10 +253,12 @@ export async function createProjectEditor(element, opts = {}) {
     if (provider && typeof provider.sendStateless === 'function') provider.sendStateless(payload);
   }
 
-  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
+  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertShape, insertComment, removeComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
-export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed };
+export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed, ShapeObject, SHAPE_KINDS, SHAPE_ICONS, createShapeBox };
+export { PAGE_GAP, hostPageDims, paginate } from './extensions.js';
+export { SIZES as PAGE_SIZES, SIZE_ORDER as PAGE_SIZE_ORDER, MARGINS as PAGE_MARGINS, MARGIN_ORDER as PAGE_MARGIN_ORDER, normalize as normalizePageSetup, dims as pageDims, describe as describePageSetup, toUnit as pageToUnit, fromUnit as pageFromUnit, planPages } from '../../src/features/projects/page-setup.js';
 
 export { createProjectSheet };
 

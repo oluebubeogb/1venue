@@ -286,7 +286,9 @@ class Room {
     name.addEventListener('input', () => pv.querySelector('.pj-av').replaceChildren(avatar(name.value || 'You', state.user?.avatarUrl, 'xl')));
     const rawCode = fmtCode(this.code || this.intent?.code || ev?.code || '');
     const codeTxt = rawCode.length === 6 ? rawCode.slice(0, 3) + '-' + rawCode.slice(3) : rawCode;
-    const title = creating ? (this.intent.name || 'New room') : ev ? ev.title : (this.roomName || (rawCode ? rawCode : 'Meeting'));
+    const infoName = String((this.meetingInfo && this.meetingInfo.name) || '').trim();
+    const namedTitle = infoName && fmtCode(infoName) !== rawCode ? infoName : '';
+    const title = creating ? (this.intent.name || 'New room') : ev ? ev.title : (namedTitle || this.roomName || (rawCode ? rawCode : 'Meeting'));
     const joinB = h('button', { class: 'btn primary lg block pulse-btn pj-join', type: 'submit', disabled: !audience, html: icon(creating ? 'zap' : 'login', { size: 18 }) + `<span>${audience ? joinLabel : 'Checking devices…'}</span>` });
     warnAgain.onclick = () => { skipMissing = false; runProbe(); };
     warnGo.onclick = () => {
@@ -428,6 +430,7 @@ class Room {
   connectWs(pre) {
     const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/';
     let tries = 0;
+    let authFails = 0;
     let restartRetries = 0; // a deploy/restart is in progress: the room comes back once the new server restores it
     const open = () => {
       if (!this.alive) return;
@@ -445,7 +448,8 @@ class Room {
         this.wsState = 'closed';
         if (!this.alive || this.ws !== ws) return;
         const restarting = e.code === 1012 || (this.serverRestarting && Date.now() - this.serverRestarting < 120000);
-        if ((e.code === 4403 || e.code === 4404) && !(restarting && restartRetries < 6)) { if (this.inRoom) this.ended({ reason: 'gone' }); return; }
+        if ((e.code === 4403 || e.code === 4404) && !(restarting && restartRetries < 6)) { if (this.inRoom) this.ended({ reason: e.code === 4403 ? 'removed' : 'gone' }); return; }
+        if (e.code === 4401 && ++authFails >= 3) { this.netBanner && this.netBanner(true, 'Your session expired. Reload the page to rejoin.', true); toast('Your session for this meeting expired, so live updates stopped. Reload the page to rejoin.', { icon: 'alert', ms: 12000 }); return; }
         if (e.code === 4404) restartRetries++;
         this.netBanner && this.netBanner(true, 'Reconnecting…');
         // Server restarts reconnect fast (with jitter so a full room doesn't stampede); network drops back off to 15s.
@@ -460,6 +464,26 @@ class Room {
     if (this.ws && this.ws.readyState === 1) this.ws.send(s); else (this.queue ||= []).push(s);
   }
   headers() { return { 'X-Room-Code': this.code, 'X-Participant-Id': this.me.id, 'X-Room-Credential': this.wsCredential }; }
+}
+/** Why a call ended, in words a person can act on. Never a bare "session has ended". */
+function endNotice(m, isHost) {
+  switch (m.reason) {
+    case 'server-message': return m.message || 'This meeting has ended.';
+    case 'credits-exhausted': return isHost ? 'This meeting ended because your credits ran out. Add credits to start again.' : 'This meeting ended because the host ran out of credits.';
+    case 'credits-required': return 'The free meeting time ended. Sign in and use credits before starting another meeting.';
+    case 'host-ended': return isHost ? 'You ended the meeting for everyone.' : 'The host ended the meeting for everyone.';
+    case 'admin-ended': return 'A co-host closed the room.';
+    case 'admin-countdown': return 'An admin ended this meeting after the end-in-2-minutes warning.';
+    case 'inactivity': return 'This meeting ended because nobody was active in it for too long.';
+    case 'empty': return 'This meeting ended because everyone left.';
+    case 'stale-presence': case 'host-switched': return 'This meeting was closed because the host opened or joined another meeting.';
+    case 'advertised-duration-ended': return 'This paid-entry meeting reached its advertised end time.';
+    case 'restart-lost': case 'restart-expired': return 'This meeting ended because the server restarted and could not bring it back. You can start it again.';
+    case 'removed': return 'You were disconnected from this meeting. You may have been removed, or you joined from another device.';
+    case 'gone': return 'This meeting is no longer running on the server (it ended or the server restarted). You can rejoin or start it again.';
+    case 'history-ended': return 'This meeting was already ended.';
+    default: return m.reason ? `This meeting ended (${m.reason}).` : 'This meeting ended.';
+  }
 }
 function lsGetSession(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } }
 export { Room, fmtCode, ibtn, lsGet, lsSet, deviceKind };
@@ -544,7 +568,7 @@ Object.assign(Room.prototype, {
         if (e.origin && e.origin !== location.origin) return;
         const d = e.data;
         if (!d || d.type !== 'project-present' || !this.projectShare) return;
-        if (!this.isMod || !this.isMod()) return;
+        if (!this.ownsProjectShare || !this.ownsProjectShare()) return;
         const idx = Number(d.index) || 0;
         if (this.projectShare.presentIndex === idx) return;
         this.projectShare.presentIndex = idx;
@@ -574,7 +598,8 @@ Object.assign(Room.prototype, {
       this.syncBilling();
     }
     this.onKey = (e) => this.shortcut(e); window.addEventListener('keydown', this.onKey);
-    this.onUnload = () => {
+    this.onUnload = (ev) => {
+      if (ev && ev.persisted) return; // the page is only being frozen (back/forward cache, phone app switch); it can come back
       try { if (this.recorder && this.recorder.state !== 'idle') this.recorder.trySave(); } catch { /* may be blocked */ }
       this.announceRecording(false);
       navigator.sendBeacon && navigator.sendBeacon('/api/leave', new Blob([JSON.stringify({ code: this.code, participantId: this.me.id, wsCredential: this.wsCredential })], { type: 'application/json' }));
@@ -589,6 +614,8 @@ Object.assign(Room.prototype, {
   p(id) { return this.peopleMap.get(id) || (id === this.me?.id ? this.me : null); },
   meP() { return this.peopleMap.get(this.me.id); },
   isMod() { const r = this.meP()?.role || this.me.role; return r === 'host' || r === 'cohost'; },
+  /** Hosts, or whoever is presenting the shared project, can turn its pages and stop it. */
+  ownsProjectShare() { const s = this.projectShare; if (!s) return false; if (this.isMod()) return true; const uid = this.meP()?.userId; return !!uid && Number(s.sharedBy) === Number(uid); },
   isSpeaker(id) { if (!this.stage.enabled) return true; const p = this.p(id); if (p && (p.role === 'host' || p.role === 'cohost')) return true; return (this.stage.speakers || []).some((s) => (s.id || s) === id); },
   perm(k) { const p = this.meP(); return !p || !p.permissions || p.permissions[k] !== false; },
   mediaState(id) {
@@ -744,11 +771,56 @@ Object.assign(Room.prototype, {
     this.mediaStatus = status;
     this.paintHead();
     if (status === 'connected') {
+      this._mediaRetries = 0;
+      clearTimeout(this._mediaRetryTimer);
       this.netBanner(false);
-    } else if (status === 'disconnected' && !this.switchingRoom
-      && !(this.endingUntil > Date.now()) && !this.media.isExpectedDisconnect(reason)) {
+    } else if (status === 'disconnected' && !this.switchingRoom && !(this.endingUntil > Date.now())) {
+      const R = this.media.LK?.DisconnectReason;
+      const why = R && reason != null ? Object.keys(R).find((k) => R[k] === reason && Number.isNaN(Number(k))) : null;
+      console.warn('[meeting] media disconnected', why || reason);
+      if (R && reason === R.DUPLICATE_IDENTITY) { // this account joined the call again somewhere else; retrying would just fight it
+        this.netBanner(true, 'Audio/video moved to another device', true);
+        toast('Your audio and video moved to another device or tab where you joined this call.', { icon: 'alert', ms: 10000 });
+        return;
+      }
+      if (this.media.isExpectedDisconnect(reason)) {
+        // Room deleted / removed by the server. If the meeting really ended, the ws "meeting-ended" notice lands first;
+        // otherwise try to get back in and let the token endpoint tell us the real reason.
+        clearTimeout(this._mediaRetryTimer);
+        this._mediaRetryTimer = setTimeout(() => this.retryMedia(why || 'room closed'), 4000);
+        return;
+      }
       this.netBanner(true, 'Media disconnected - reconnecting…');
+      this.retryMedia(why || 'connection lost');
     }
+  },
+  /** Get the call back after an unexpected drop: fresh token, a few tries with backoff, then say so out loud. */
+  retryMedia(why) {
+    if (!this.alive || this._leaving || this._mediaRetrying) return;
+    const n = this._mediaRetries = (this._mediaRetries || 0) + 1;
+    if (n > 6) {
+      this.netBanner(true, 'Audio/video disconnected. Tools › Diagnostics to reconnect.', true);
+      toast(`Audio and video disconnected (${why}) and could not reconnect. Open Tools › Diagnostics to try again.`, { icon: 'wifi', ms: 12000 });
+      return;
+    }
+    this._mediaRetrying = true;
+    clearTimeout(this._mediaRetryTimer);
+    this._mediaRetryTimer = setTimeout(async () => {
+      try {
+        if (!this.alive || this._leaving) return;
+        await api('/api/livekit-token', { method: 'POST', body: { code: this.code, participantId: this.me.id, participantName: this.me.name, wsCredential: this.wsCredential, room: this.breakoutRoom || undefined } }); // probe: the server answers 410/404 if the meeting is over
+        if (!this.alive || this._leaving) return;
+        this._mediaRetrying = false;
+        await this.reconnectMedia(true);
+      } catch (e) {
+        if (!this.alive) return;
+        if (e && (e.status === 410 || e.status === 404)) { this._mediaRetrying = false; this.ended({ reason: e.status === 410 ? 'server-message' : 'gone', message: e.message }); return; }
+        if (e && e.status === 403) { this._mediaRetrying = false; this.ended({ reason: 'removed' }); return; }
+      } finally {
+        this._mediaRetrying = false;
+        if (this.alive && !this._leaving && this.mediaStatus !== 'connected' && !this.switchingRoom) this._mediaRetryTimer = setTimeout(() => this.retryMedia(why), 2000 * (this._mediaRetries || 1));
+      }
+    }, Math.min(1000 * 2 ** (n - 1), 15000));
   },
   async connectMedia(roomOverride) {
     if (!this.config.livekitConfigured) { await this.media.fallback(); this.mediaStatus = 'local'; this.netNote = 'Live audio/video server not configured - local preview only'; this.paintHead(); return; }
@@ -1327,7 +1399,7 @@ Object.assign(Room.prototype, {
     this.destroy();
     refreshCredits();
     const creditEnded = m.reason === 'credits-exhausted' || m.reason === 'credits-required';
-    toast(m.reason === 'credits-exhausted' ? 'The meeting ended because the host ran out of credits.' : m.reason === 'credits-required' ? 'The free 15 minutes ended. Sign in and use credits before starting another meeting.' : 'The session has ended', { icon: 'phoneOff', ms: creditEnded ? 7000 : 3000 });
+    toast(endNotice(m, this.me?.role === 'host'), { icon: 'phoneOff', ms: creditEnded ? 12000 : 9000 });
     if (openWallet) { navigate('/wallet'); return; }
     navigate(m.historyId ? '/session/' + m.historyId : m.eventSlug ? '/e/' + m.eventSlug : '/'); setTimeout(() => maybeShowBanner('after-room'), 1500);
   },
@@ -1381,6 +1453,12 @@ Object.assign(Room.prototype, {
     if (!this.canControlContent() || (c.type !== 'slides' && c.type !== 'doc')) return;
     page = Math.max(1, Math.min(c.type === 'doc' ? c.pageCount || 1 : c.pages.length, Math.round(Number(page)) || 1));
     this.send('content-update', { page });
+    // The server doesn't echo doc updates back to the presenter (scroll would bounce), so turn the page here.
+    if (c.type === 'doc' && page !== c.page) {
+      this.content = { ...c, page, scroll: null };
+      if (this.applyPage) this.applyPage(page);
+      if (this.panel && this.panel.refresh) this.panel.refresh('tools');
+    }
   },
   /** Replace slide pages live (add/remove/reorder) without stopping the share. */
   setContentPages(pages, { page } = {}) {

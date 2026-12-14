@@ -4,9 +4,16 @@ import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy
 import { TEMPLATES_BY_KIND, templateById } from './project-templates.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
 import { saveRoomSeat, resolveMeetingConflict } from '../meet-conflict.js';
+import { loadMoney, moneyConfig } from '../money.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
+import { projectChat } from './project-chat.js';
+import { bus as liveBus } from '../messages/live.js';
+import { PAGE_ICONS, openPageSetup, viewStore, buildStatusFooter, paintSheetPages, clampZoom } from './project-page.js';
 
+// Calibri is the default face for docs, sheets and slides (Carlito, its metric twin, when Calibri isn't installed).
+const DOC_FONT = 'Calibri, Carlito, "Segoe UI", Arial, sans-serif';
 const FONTS = [
+  [DOC_FONT, 'Calibri'],
   ['Inter, var(--font), sans-serif', 'Inter'],
   ['Arial, Helvetica, sans-serif', 'Arial'],
   ['Georgia, "Times New Roman", serif', 'Georgia'],
@@ -92,11 +99,28 @@ function uncommittedBtn(uncommitted, onClick, { compact } = {}) {
   }, label);
 }
 
-function commitDialog({ defaultMessage = '', onSubmit }) {
+function commitDialog({ defaultMessage = '', onSubmit, suggest = null }) {
   const s = sheet({ title: 'Commit changes', icon: 'fileText', group: 'content', wide: true });
   const msg = h('input', { class: 'input', placeholder: 'Commit message', maxlength: 160, value: defaultMessage });
   msg.value = defaultMessage;
   const desc = h('textarea', { class: 'textarea', placeholder: 'Description (optional)', rows: 5, maxlength: 2000 });
+  // v114: prefill from this person's own uncommitted changes (AI when configured, else a summary of the diff).
+  let touched = !!defaultMessage;
+  msg.addEventListener('input', () => { touched = true; });
+  desc.addEventListener('input', () => { touched = true; });
+  const note = h('span', { class: 'tiny muted proj-commit-note' });
+  const runSuggest = async (force) => {
+    if (!suggest) return;
+    note.textContent = 'Writing a message from your changes…';
+    msg.placeholder = 'Writing a message…';
+    try {
+      const r = await suggest();
+      if (r && r.message && (force || !touched)) { msg.value = r.message; desc.value = r.description || ''; touched = false; }
+      note.textContent = !r || !r.message ? '' : r.source === 'ai' ? 'Suggested by AI from your changes. Edit as you like.' : 'Suggested from your changes. Edit as you like.';
+    } catch (_) { note.textContent = ''; }
+    msg.placeholder = 'Commit message';
+  };
+  const suggestBtn = suggest ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Suggest a message', 'aria-label': 'Suggest a message', html: icon('sparkles', { size: 16 }), onclick: () => runSuggest(true) }) : null;
   const go = async () => {
     const message = msg.value.trim();
     if (!message) { toast('Write a commit message', { icon: 'alert' }); return; }
@@ -106,9 +130,10 @@ function commitDialog({ defaultMessage = '', onSubmit }) {
     } catch (e) { toastErr(e); }
   };
   s.body.append(
-    h('div', { class: 'proj-form' },
-      h('label', null, 'Message', msg),
+    h('div', { class: 'proj-form proj-commit-form' },
+      h('label', null, h('span', { class: 'row gap-s' }, h('span', { class: 'grow' }, 'Message'), suggestBtn), msg),
       h('label', null, 'Description', desc),
+      suggest ? note : null,
       h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
         h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
         h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Commit'),
@@ -116,6 +141,7 @@ function commitDialog({ defaultMessage = '', onSubmit }) {
     ),
   );
   setTimeout(() => msg.focus(), 50);
+  runSuggest(false);
 }
 
 function ribBtn(name, tip, fn) {
@@ -129,6 +155,20 @@ const COLOR_SWATCHES = [
   '#047857', '#0f766e', '#0369a1', '#2563eb', '#6d28d9', '#be185d',
   '#fde68a', '#bbf7d0', '#bfdbfe', '#e9d5ff', '#fecdd3', '#fecaca',
 ];
+
+/** 2x2 grid glyph with the relevant edges drawn in the picked colour (--bc) and weight (--bw). */
+function borderIconSvg(mode) {
+  const seg = {
+    top: 'M3 3H17', bottom: 'M3 17H17', left: 'M3 3V17', right: 'M17 3V17', vmid: 'M10 3V17', hmid: 'M3 10H17',
+  };
+  const on = {
+    all: ['top', 'bottom', 'left', 'right', 'vmid', 'hmid'], outer: ['top', 'bottom', 'left', 'right'], inner: ['vmid', 'hmid'],
+    top: ['top'], bottom: ['bottom'], left: ['left'], right: ['right'], none: [],
+  }[mode] || [];
+  const faint = Object.values(seg).map((d) => `<path d="${d}" class="bi-f"/>`).join('');
+  const hi = on.map((k) => `<path d="${seg[k]}" class="bi-h"/>`).join('');
+  return `<svg class="bi" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${faint}${hi}</svg>`;
+}
 
 function colorWell({ label, value = '', onChange, onClear } = {}) {
   let current = value || '';
@@ -247,7 +287,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=117`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -343,7 +383,8 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
     sub.replaceChildren();
   }
   function toggleGroup(key) {
-    if (!isEditorMobile()) return;
+    const g0 = groups[key];
+    if (!isEditorMobile() && !(g0 && g0.anyWidth)) return;
     if (openKey === key) { closeGroup(); return; }
     closeGroup();
     const g = groups[key];
@@ -360,7 +401,11 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
     if (g.btn) g.btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleGroup(key); });
   });
   const mq = window.matchMedia(EDITOR_MOBILE_MQ);
-  const onMq = () => { if (!mq.matches) closeGroup(); };
+  const onMq = () => {
+    if (mq.matches) return;
+    if (openKey && groups[openKey] && groups[openKey].anyWidth) return;
+    closeGroup();
+  };
   if (mq.addEventListener) mq.addEventListener('change', onMq);
   else if (mq.addListener) mq.addListener(onMq);
   wrap.closeGroups = closeGroup;
@@ -369,7 +414,16 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
   return wrap;
 }
 
-function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide }) {
+function pageSetupBtn(onPageSetup) {
+  return h('button', { type: 'button', class: 'icon-btn proj-pgs-btn', 'data-tip': 'Page setup: size, orientation, margins', 'aria-label': 'Page setup', 'aria-haspopup': 'menu', html: PAGE_ICONS.pageSetup, onclick: (e) => onPageSetup && onPageSetup(e.currentTarget) });
+}
+
+const OBJECT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="9" height="9" rx="1.5"/><circle cx="16.5" cy="7.5" r="4.5"/></svg>';
+function objectBtn(onObject) {
+  return h('button', { type: 'button', class: 'icon-btn proj-obj-btn-rib', 'data-tip': 'Insert object: shapes, lines, text box', 'aria-label': 'Insert object', 'aria-haspopup': 'menu', html: OBJECT_ICON, onclick: (e) => onObject && onObject(e.currentTarget) });
+}
+
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide, onPageSetup, onObject }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
@@ -427,6 +481,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const sheetEmbed = ribBtn('grid', 'Insert from sheet', () => onSheetEmbed && onSheetEmbed());
   const hr = ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run());
   const pageBreak = ribBtn('file', 'Page break', () => onBreak && onBreak());
+  pageBreak.setAttribute('data-tip', 'Page break (Ctrl+Enter)');
   const comment = ribBtn('chat', 'Comment', () => onComment && onComment());
   const clearFmt = ribBtn('removeFormatting', 'Clear formatting', () => getEditor()?.chain().focus().unsetAllMarks().clearNodes().run());
 
@@ -442,15 +497,15 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const paraTools = h('div', { class: 'rib-cluster' },
     alignL, alignC, alignR, bullet, ordered, check, indent, outdent,
   );
-  const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak);
+  const insertTools = h('div', { class: 'rib-cluster' }, link, image, onObject ? objectBtn(onObject) : null, table, sheetEmbed, hr, pageBreak, kind === 'doc' && onPageSetup ? pageSetupBtn(onPageSetup) : null);
   const reviewTools = h('div', { class: 'rib-cluster' }, comment, clearFmt);
 
   const presentBtn = slide ? h('button', {
     type: 'button',
-    class: 'btn primary sm proj-present-btn',
+    class: 'icon-btn proj-present-btn',
     'data-tip': 'Present',
     'aria-label': 'Present',
-    html: icon('presentation', { size: 16 }) + '<span>Present</span>',
+    html: icon('presentation', { size: 16 }),
     onclick: () => slide.onPresent && slide.onPresent(),
   }) : null;
 
@@ -482,7 +537,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   ) : null;
 
   const mobileGroups = h('div', { class: 'rib-mobile' },
-    templatesBtn, textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
+    textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
     ...(slide ? [ribGroupBtn('presentation', 'Slide', () => {})] : []),
   );
   const slideBtn = slide ? mobileGroups.querySelector('[data-tip="Slide"]') : null;
@@ -500,12 +555,12 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
     reviewSlot, reviewTools,
   );
 
-  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, templatesBtn, mobileGroups, desk);
   const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const wrap = h('div', { class: 'proj-ribbon-wrap' }, bar, sub);
 
   const groups = {
-    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip(kind, async (tpl) => {
+    templates: { btn: templatesBtn, label: 'Templates', anyWidth: true, content: buildTemplateStrip(kind, async (tpl) => {
       const mode = await templateApplyDialog(tpl, kind);
       if (mode && onTemplate) onTemplate(tpl, mode);
     }) },
@@ -547,7 +602,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
 
 
 
-function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
+function buildSheetRibbon(getApi, { canEdit, onTemplate, onPageSetup, onObject }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const api = () => getApi && getApi();
   const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-family': font.value }) },
@@ -577,19 +632,49 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
     h('option', { value: '0.00' }, '2 decimals'),
     h('option', { value: '#,##0.00' }, 'Thousands'),
     h('option', { value: '0%' }, 'Percent'),
-    h('option', { value: '$#,##0.00' }, 'Currency'),
   );
+  const currencyBtn = ribBtn('coin', 'Currency', (e) => {
+    const a = api(); if (!a || !a.setCurrencyFormat) return;
+    const def = String((moneyConfig() && moneyConfig().currency) || 'NGN').toUpperCase();
+    const opts = a.currencyOptions ? a.currencyOptions(def) : [{ code: def, symbol: def, name: def }];
+    const sorted = [...opts].sort((x, y) => (x.code === def ? -1 : y.code === def ? 1 : 0));
+    const items = sorted.map((o) => ({
+      label: `${o.code} · ${o.name}`,
+      iconHtml: `<span class="cur-sym">${esc(o.symbol)}</span>`,
+      hint: o.code === def ? 'Default' : '',
+      run: () => a.setCurrencyFormat(o.code),
+    }));
+    items.push('-', { label: 'Remove currency format', icon: 'x', run: () => a.setCurrencyFormat('') });
+    const search = h('input', { class: 'input proj-cur-search', type: 'search', placeholder: 'Search currency', 'aria-label': 'Search currency' });
+    const head = h('div', { class: 'proj-cur-head', onclick: (ev) => ev.stopPropagation() }, search);
+    const m = menu(e.currentTarget, items, { header: head, cls: 'proj-cur-menu' });
+    const rows = [...m.querySelectorAll('button[role="menuitem"]')];
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      rows.forEach((r) => { r.hidden = !!q && !r.textContent.toLowerCase().includes(q); });
+      if (m.place) m.place();
+    });
+    setTimeout(() => search.focus(), 30);
+  });
+
   const wrapBtn = ribBtn('type', 'Wrap text', () => {
     const a = api(); if (!a || !a.setWrap) return;
     const on = a.setWrap();
     wrapBtn.classList.toggle('on', !!on);
   });
+  let borderMenu = null;
+  const paintBorderPreview = () => {
+    if (!borderMenu || !borderMenu.isConnected) return;
+    borderMenu.style.setProperty('--bc', borderColor.value || '#111827');
+    borderMenu.style.setProperty('--bw', ({ thin: 1.4, medium: 2.2, thick: 3.2 })[borderWidth.value] || 1.4);
+  };
   const borderColor = colorWell({
     label: 'Border colour',
     value: '#111827',
-    onClear: () => { borderColor.value = ''; },
+    onChange: paintBorderPreview,
+    onClear: () => { borderColor.value = ''; paintBorderPreview(); },
   });
-  const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Border thickness' },
+  const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Line style', onchange: paintBorderPreview },
     h('option', { value: 'thin' }, 'Thin'),
     h('option', { value: 'medium' }, 'Medium'),
     h('option', { value: 'thick' }, 'Thick'),
@@ -597,18 +682,16 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const borderBtn = ribBtn('grid', 'Borders', (e) => {
     const apply = (mode) => {
       const a = api(); if (!a || !a.setBorders) return;
-      a.setBorders({ mode, color: borderColor.value, width: borderWidth.value });
+      a.setBorders({ mode, color: borderColor.value || '#111827', width: borderWidth.value });
     };
-    menu(e.currentTarget, [
-      { label: 'All borders', run: () => apply('all') },
-      { label: 'Outer', run: () => apply('outer') },
-      { label: 'Inner', run: () => apply('inner') },
-      { label: 'Top', run: () => apply('top') },
-      { label: 'Bottom', run: () => apply('bottom') },
-      { label: 'Left', run: () => apply('left') },
-      { label: 'Right', run: () => apply('right') },
-      { label: 'None', run: () => apply('none') },
-    ], { header: h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() }, h('span', { class: 'tiny muted' }, 'Colour'), borderColor, borderWidth) });
+    const rows = [['all', 'All borders'], ['outer', 'Outer'], ['inner', 'Inner'], ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right'], ['none', 'None']];
+    const head = h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() },
+      h('span', { class: 'proj-border-lab' }, 'Colour'),
+      borderColor,
+      borderWidth,
+    );
+    borderMenu = menu(e.currentTarget, rows.map(([mode, label]) => ({ label, iconHtml: borderIconSvg(mode), run: () => apply(mode) })), { header: head, cls: 'proj-border-menu' });
+    paintBorderPreview();
   });
 
   const undo = ribBtn('undo', 'Undo', () => api() && api().undo && api().undo());
@@ -643,14 +726,14 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const textTools = h('div', { class: 'rib-cluster' }, font, size);
   const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, fill);
   const alignTools = h('div', { class: 'rib-cluster' }, alignL, alignC, alignR);
-  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, wrapBtn, merge, clear, chart);
+  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart, onObject ? objectBtn(onObject) : null, onPageSetup ? pageSetupBtn(onPageSetup) : null);
 
   const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
   const textBtn = ribGroupBtn('type', 'Text', () => {});
   const formatBtn = ribGroupBtn('bold', 'Format', () => {});
   const alignBtn = ribGroupBtn('alignLeft', 'Align', () => {});
   const cellsBtn = ribGroupBtn('table', 'Cells', () => {});
-  const mobileGroups = h('div', { class: 'rib-mobile' }, templatesBtn, textBtn, formatBtn, alignBtn, cellsBtn);
+  const mobileGroups = h('div', { class: 'rib-mobile' }, textBtn, formatBtn, alignBtn, cellsBtn);
 
   const textSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
   const formatSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
@@ -663,7 +746,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
     cellSlot, cellTools,
   );
 
-  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, templatesBtn, mobileGroups, desk);
   const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const fxName = h('span', { class: 'proj-fx-name', title: 'Active cell', 'aria-label': 'Active cell' }, 'A1');
   const fxMirror = h('div', { class: 'proj-fx-mirror', 'aria-hidden': 'true' });
@@ -673,7 +756,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   wrap.fx = { name: fxName, field: fxField, mirror: fxMirror };
 
   attachRibbonGroups(wrap, bar, desk, sub, {
-    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip('sheet', async (tpl) => {
+    templates: { btn: templatesBtn, label: 'Templates', anyWidth: true, content: buildTemplateStrip('sheet', async (tpl) => {
       const mode = await templateApplyDialog(tpl, 'sheet');
       if (mode && onTemplate) onTemplate(tpl, mode);
     }) },
@@ -715,6 +798,7 @@ const ICON_FALLBACKS = { alignLeft: 'alignLeft', alignCenter: 'alignCenter', ali
 let edApi = null;
 
 export async function mount(view, params) {
+  loadMoney().catch(() => {});
   const slug = params.slug;
   const meeting = params.meeting || '';
   view.className = 'main proj-main';
@@ -747,7 +831,7 @@ export async function mount(view, params) {
   document.body.classList.add('proj-open');
   let canEdit = !!data.canEdit;
   let canManage = !!data.canManage;
-  let uncommitted = data.uncommitted || { changes: 0 };
+  let uncommitted = canEdit ? (data.uncommitted || { changes: 0 }) : null;
   let members = data.members || [];
   let snapshot = { html: project.latestSnapshotHtml || (data.latestCommit && data.latestCommit.html) || '', text: project.latestSnapshotText || (data.latestCommit && data.latestCommit.text) || '' };
   let saveState = 'Saved';
@@ -757,6 +841,9 @@ export async function mount(view, params) {
   let compareFrom = '', compareTo = '';
   let fromCombo = null, toCombo = null;
   let comments = data.comments || [];
+  let commentFocus = null; // mark ids when the sidebar shows only the comments on clicked text
+  const commentStyle = h('style', { 'data-proj-comments': '' });
+  document.head.append(commentStyle);
   let fileList = data.files || [];
   let currentFile = data.file || fileList[0] || null;
   if (params.fileId) {
@@ -794,6 +881,11 @@ export async function mount(view, params) {
     return api(`/api/projects/${project.id}${path}${join}${extra.join('&')}`, opts);
   };
 
+  // v111: team chat + team calls for people on the project (owner, editors, invited viewers). Not for
+  // public visitors or meeting-share viewers; the server refuses them too.
+  const isMember = () => !!(state.user && (members || []).some((m) => Number(m.userId) === Number(state.user.id)));
+  const pchat = !embed && isMember() ? projectChat({ project, me: state.user, app }) : null;
+  if (pchat) pchat.refresh();
   const chromeStatus = h('span', { class: 'proj-status' }, saveState);
   const presence = h('div', { class: 'proj-presence' });
   const uncommittedSlot = h('span');
@@ -817,8 +909,23 @@ export async function mount(view, params) {
     },
   });
 
-  function pushSnapshot(html, text, json) {
-    snapshot = { html, text, json: json != null ? json : snapshot.json };
+  function contentKey(html, text, json) {
+    return JSON.stringify({
+      html: html == null ? '' : String(html),
+      text: text == null ? '' : String(text),
+      json: json == null ? '' : String(json),
+    });
+  }
+  let lastSavedKey = contentKey(snapshot.html, snapshot.text, snapshot.json);
+  let lastPushedKey = lastSavedKey;
+
+  function pushSnapshot(html, text, json, { local } = {}) {
+    if (local === false) return;
+    const next = { html, text, json: json != null ? json : snapshot.json };
+    const key = contentKey(next.html, next.text, next.json);
+    if (key === lastSavedKey || key === lastPushedKey) return;
+    snapshot = next;
+    lastPushedKey = key;
     saveState = 'Saving…';
     paintChrome();
     saveSoon();
@@ -826,12 +933,20 @@ export async function mount(view, params) {
 
   const saveSoon = debounce(async () => {
     if (!canEdit) return;
+    const key = contentKey(snapshot.html, snapshot.text, snapshot.json);
+    if (key === lastSavedKey) {
+      if (saveState === 'Saving…') { saveState = 'Saved'; paintChrome(); }
+      return;
+    }
     try {
       const r = await q('/snapshot', { method: 'POST', body: snapshot });
-      uncommitted = r.uncommitted || uncommitted;
-      saveState = 'Saved';
+      if (canEdit && r.uncommitted) uncommitted = r.uncommitted;
+      lastSavedKey = key;
+      if (!r.unchanged && !r.kept) saveState = 'Saved';
+      else if (saveState === 'Saving…') saveState = 'Saved';
       paintChrome();
     } catch (e) {
+      lastPushedKey = lastSavedKey;
       saveState = 'Couldn’t save';
       chromeStatus.classList.add('err');
       chromeStatus.textContent = saveState;
@@ -843,7 +958,16 @@ export async function mount(view, params) {
 
   function paintChrome() {
     chromeStatus.classList.toggle('err', saveState.startsWith('Could'));
-    chromeStatus.textContent = saveState;
+    chromeStatus.textContent = canEdit ? saveState : '';
+    if (!canEdit) {
+      uncommittedSlot.replaceChildren();
+      if (titleRow) titleRow.dataset.mode = 'saved';
+      titleStatus.replaceChildren();
+      titleStatus.className = 'proj-title-status';
+      titleStatus.removeAttribute('data-tip');
+      titleStatus.removeAttribute('aria-label');
+      return;
+    }
     uncommittedSlot.replaceChildren(uncommittedBtn(uncommitted, () => openCommitDialog()) || '');
     const n = uncommitted && uncommitted.changes;
     const isErr = saveState.startsWith('Could');
@@ -877,25 +1001,57 @@ export async function mount(view, params) {
     }
   }
 
+  /** Save the open file now. Only POSTs when the content differs from what was last saved. */
+  async function saveNow() {
+    if (!canEdit || !edApi) return false;
+    snapshot = edApi.editor
+      ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
+      : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
+    const key = contentKey(snapshot.html, snapshot.text, snapshot.json);
+    if (key === lastSavedKey) return false;
+    try {
+      const r = await q('/snapshot', { method: 'POST', body: snapshot });
+      if (r && r.uncommitted) uncommitted = r.uncommitted;
+      lastSavedKey = key; lastPushedKey = key;
+      saveState = 'Saved';
+      paintChrome();
+      return true;
+    } catch (e) { toastErr(e); return false; }
+  }
+
   async function openCommitDialog(preset) {
     if (!canEdit) return;
-    if (edApi) {
-      snapshot = edApi.editor
-        ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
-        : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
-      await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
-    }
+    await saveNow();
     commitDialog({
       defaultMessage: preset || '',
+      suggest: preset ? null : () => q('/commit-message', { method: 'POST', body: {} }),
       onSubmit: async ({ message, description }) => {
         const r = await q('/commits', { method: 'POST', body: { message, description, ...snapshot } });
-        uncommitted = { changes: 0, additions: 0, deletions: 0 };
+        uncommitted = r.uncommitted || { changes: 0, additions: 0, deletions: 0 };
         paintChrome();
         toast(`Committed ${r.commit.shortHash}`, { icon: 'check', group: 'content' });
-        if (sideTab === 'history') await paintHistory();
+        openSide('history');
       },
     });
   }
+
+  /** v114: Ctrl/Cmd+S saves now, then offers Commit changes for this person's own uncommitted work. */
+  async function saveAndCommit() {
+    if (!canEdit) { toast('You can view this file, but not edit it', { icon: 'info' }); return; }
+    const before = saveState;
+    await saveNow();
+    if (uncommitted && uncommitted.changes) openCommitDialog();
+    else toast(before.startsWith('Could') ? 'Saved' : 'Saved. You have no changes to commit', { icon: 'check', ms: 1600 });
+  }
+  const onSaveKey = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (String(e.key || '').toLowerCase() !== 's') return;
+    e.preventDefault();
+    if (embed || presenting) return;
+    if (document.querySelector('.proj-commit-form')) return; // the commit overlay is already open
+    saveAndCommit();
+  };
+  document.addEventListener('keydown', onSaveKey);
 
   async function doExport(format, file) {
     const target = file || currentFile;
@@ -906,7 +1062,7 @@ export async function mount(view, params) {
           : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
         await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
       }
-      const res = await fetch(`/api/projects/${project.id}/export?format=${format}${target ? `&file=${target.id}` : ''}`);
+      const res = await fetch(`/api/projects/${project.id}/export?format=${format}${target && format !== 'zip' ? `&file=${target.id}` : ''}`);
       if (!res.ok) {
         let msg = `Couldn't export this project as ${format === 'docx' ? 'Word' : format.toUpperCase()}.`;
         try {
@@ -930,10 +1086,175 @@ export async function mount(view, params) {
   const foot = h('div', { class: 'proj-foot' },
     h('span', { class: 'words' }, ''),
     h('span', { class: 'grow' }),
-    h('span', { class: 'hint muted' }, 'Ctrl+B / I / U · paste from Word or Google Docs'),
+    h('span', { class: 'hint muted' }, 'Ctrl+B / I / U', h('span', { class: 'hint-brk' }, ' · Ctrl+Enter page break'), ' · paste from Word or Google Docs'),
   );
   const col = h('div', { class: 'proj-col' });
   const side = h('aside', { class: 'proj-side', hidden: true });
+
+  // v115: page setup (size, orientation, margins), view modes and zoom. Zoom and view are per user, per file.
+  let pageMod = null;
+  let viewCtl = null;
+  let vstore = null;
+  let sheetPages = 0;
+  let sheetT = 0;
+  const footViews = h('div', { class: 'pf-views-slot' });
+  const footPages = h('span', { class: 'pf-pages' });
+  const footZoom = h('div', { class: 'pf-zoom-slot' });
+  foot.prepend(footViews, footPages);
+  foot.append(footZoom);
+  const fileKind = () => (currentFile && currentFile.kind) || 'doc';
+  const DEFAULT_SETUP = { size: 'a4', orientation: 'portrait', margin: 'normal', unit: 'cm' };
+  function fileSetup() { return (currentFile && currentFile.pageSetup) || DEFAULT_SETUP; }
+  function applyPageSetup() {
+    const ps = fileSetup();
+    pageEl.dataset.pageSetup = JSON.stringify(ps);
+    pageEl.dataset.kind = fileKind();
+    if (fileKind() !== 'doc') {
+      pageEl.querySelectorAll(':scope > .proj-papers').forEach((n) => n.remove());
+      pageEl.style.minHeight = '';
+    }
+    if (pageMod) {
+      const d = pageMod.pageDims(ps);
+      const set = (k, v) => pageEl.style.setProperty(k, v + 'px');
+      set('--pg-w', d.px.w); set('--pg-h', d.px.h); set('--pg-ch', d.px.contentH); set('--pg-cw', d.px.contentW);
+      set('--pg-mt', d.px.top); set('--pg-mr', d.px.right); set('--pg-mb', d.px.bottom); set('--pg-ml', d.px.left);
+    }
+    pageEl.dispatchEvent(new CustomEvent('proj-relayout'));
+    if (fileKind() === 'sheet') scheduleSheetPages();
+  }
+  async function setPageSetup(next, { undoable = true } = {}) {
+    if (!currentFile) return;
+    const prev = fileSetup();
+    const fid = currentFile.id;
+    currentFile.pageSetup = next;
+    applyPageSetup();
+    try {
+      const r = await q(`/files/${fid}`, { method: 'PATCH', body: { pageSetup: next } });
+      if (!currentFile || currentFile.id !== fid) return;
+      if (r.file && r.file.pageSetup) currentFile.pageSetup = r.file.pageSetup;
+      const f = (fileList || []).find((x) => Number(x.id) === Number(fid));
+      if (f) f.pageSetup = currentFile.pageSetup;
+      applyPageSetup();
+      if (undoable && pageMod) toast(pageMod.describePageSetup(currentFile.pageSetup), { icon: 'check', ms: 2600, action: { label: 'Undo', run: () => setPageSetup(prev, { undoable: false }) } });
+    } catch (e) {
+      if (currentFile && currentFile.id === fid) { currentFile.pageSetup = prev; applyPageSetup(); }
+      toastErr(e);
+    }
+  }
+  function openPageSetupMenu(anchor) {
+    if (!pageMod || !currentFile) return;
+    openPageSetup(anchor, { P: pageMod, get: fileSetup, set: (n) => setPageSetup(n), kindLabel: fileKind() === 'sheet' ? 'spreadsheet' : 'document' });
+  }
+  // Insert object: a text box, shapes and lines, placed on the slide, the doc page or over the sheet.
+  function openObjectMenu(anchor) {
+    if (!pageMod || !edApi || !edApi.insertShape) return;
+    const kinds = pageMod.SHAPE_KINDS || [];
+    const icons = pageMod.SHAPE_ICONS || {};
+    let m = null;
+    const pick = (id) => { if (m) m.remove(); try { edApi.insertShape(id); } catch (e) { toastErr(e); } };
+    const grid = (group) => h('div', { class: 'proj-obj-grid' }, ...kinds.filter((k) => k.group === group).map((k) =>
+      h('button', { type: 'button', class: 'proj-obj-btn', 'data-tip': k.label, 'aria-label': k.label, html: icons[k.id] || '', onclick: (e) => { e.stopPropagation(); pick(k.id); } })));
+    const head = h('div', { class: 'proj-obj-head', onclick: (e) => e.stopPropagation() },
+      h('button', { type: 'button', class: 'proj-obj-btn proj-obj-text', 'aria-label': 'Text box', html: (icons.text || '') + '<span>Text box</span>', onclick: (e) => { e.stopPropagation(); pick('text'); } }),
+      h('div', { class: 'proj-obj-lab' }, 'Shapes'), grid('basic'),
+      h('div', { class: 'proj-obj-lab' }, 'Lines'), grid('lines'),
+    );
+    m = menu(anchor, [], { header: head, cls: 'proj-obj-menu' });
+  }
+  function sheetTable() { return pageEl.querySelector('.jexcel_content > table') || pageEl.querySelector('.jexcel_content table'); }
+  function applyZoom(z) {
+    const k = fileKind();
+    const f = clampZoom(z) / 100;
+    if (k === 'doc') { pageEl.style.zoom = String(f); updatePageCount(); }
+    else pageEl.style.zoom = '';
+    if (k === 'sheet') { const t = sheetTable(); if (t) t.style.zoom = String(f); scheduleSheetPages(); }
+  }
+  function fitZoom(initial = false) {
+    const k = fileKind();
+    if (k === 'doc') {
+      const pw = pageMod ? pageMod.pageDims(fileSetup()).px.w : 794;
+      const avail = Math.max(120, desk.clientWidth - (desk.clientWidth <= 640 ? 16 : 48));
+      const z = Math.floor((avail / pw) * 100);
+      return clampZoom(initial ? Math.min(100, z) : z);
+    }
+    if (k === 'sheet') {
+      if (initial) return 100;
+      const t = sheetTable(); const c = pageEl.querySelector('.jexcel_content');
+      if (!t || !c || !t.offsetWidth) return 100;
+      return clampZoom(Math.floor((c.clientWidth / t.offsetWidth) * 100));
+    }
+    return 100;
+  }
+  function updatePageCount() {
+    const k = fileKind();
+    if (k === 'doc' && pageEl.dataset.layout !== 'web') {
+      const n = Number(pageEl.dataset.pages || 1) || 1;
+      const papers = [...pageEl.querySelectorAll(':scope > .proj-papers > .proj-paper')];
+      const r = desk.getBoundingClientRect();
+      const mid = r.top + Math.min(desk.clientHeight, r.height) / 2;
+      let cur = 1;
+      papers.forEach((pp, i) => { if (pp.getBoundingClientRect().top <= mid) cur = i + 1; });
+      footPages.textContent = `Page ${Math.min(cur, n)} of ${n}`;
+      footPages.setAttribute('data-tip', pageMod ? pageMod.describePageSetup(fileSetup()) : '');
+    } else if (k === 'sheet' && sheetPages) {
+      footPages.textContent = `${sheetPages} page${sheetPages === 1 ? '' : 's'} when printed`;
+      footPages.setAttribute('data-tip', pageMod ? pageMod.describePageSetup(fileSetup()) : '');
+    } else { footPages.textContent = ''; footPages.removeAttribute('data-tip'); }
+  }
+  function scheduleSheetPages() {
+    clearTimeout(sheetT);
+    sheetT = setTimeout(() => {
+      if (fileKind() !== 'sheet' || !pageMod) return;
+      const t = sheetTable();
+      if (t && viewCtl) t.style.zoom = String(viewCtl.zoom / 100);
+      const mode = vstore ? vstore.get('view', 'normal') : 'normal';
+      const ps = fileSetup();
+      sheetPages = paintSheetPages(pageEl, mode, pageMod.pageDims(ps), pageMod.describePageSetup(ps));
+      updatePageCount();
+    }, 120);
+  }
+  function paintStatus() {
+    const k = fileKind();
+    vstore = viewStore(state.user && (state.user.id || state.user.userId), currentFile && currentFile.id);
+    footViews.replaceChildren(); footZoom.replaceChildren(); footPages.textContent = '';
+    foot.dataset.kind = k;
+    viewCtl = null;
+    if (k === 'slides') { pageEl.style.zoom = ''; delete pageEl.dataset.layout; return; }
+    const views = k === 'doc'
+      ? [{ id: 'print', label: 'Print Layout', icon: 'print' }, { id: 'web', label: 'Web Layout', icon: 'web' }]
+      : [{ id: 'normal', label: 'Normal', icon: 'normal' }, { id: 'layout', label: 'Page Layout', icon: 'pageLayout' }, { id: 'breaks', label: 'Page Break Preview', icon: 'breaks' }];
+    let view = vstore.get('view', views[0].id);
+    if (!views.some((v) => v.id === view)) view = views[0].id;
+    const zoom = clampZoom(vstore.get('zoom', null) != null ? vstore.get('zoom') : fitZoom(true));
+    const ctl = buildStatusFooter({
+      views, view, zoom,
+      onView: (id) => {
+        vstore.set('view', id);
+        if (fileKind() === 'doc') { pageEl.dataset.layout = id; pageEl.dispatchEvent(new CustomEvent('proj-relayout')); updatePageCount(); }
+        else { if (id === 'normal') sheetPages = 0; scheduleSheetPages(); }
+      },
+      onZoom: (z) => { vstore.set('zoom', z); applyZoom(z); },
+      onFit: () => fitZoom(false),
+      onFullscreen: k === 'sheet' ? () => setProjectFullscreen(!isProjectFullscreen()) : null,
+    });
+    viewCtl = ctl;
+    if (ctl.views) footViews.append(ctl.views);
+    footZoom.append(ctl.zoomBox);
+    if (k === 'doc') pageEl.dataset.layout = view; else delete pageEl.dataset.layout;
+    applyZoom(zoom);
+    updatePageCount();
+  }
+  pageEl.addEventListener('proj-pages', () => updatePageCount());
+  let pageScrollT = 0;
+  desk.addEventListener('scroll', () => { if (!pageScrollT) pageScrollT = requestAnimationFrame(() => { pageScrollT = 0; updatePageCount(); }); }, { passive: true });
+  // Ctrl/Cmd + wheel zooms the page (not the browser).
+  desk.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !viewCtl) return;
+    e.preventDefault();
+    viewCtl.change(viewCtl.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  }, { passive: false });
+  const onPageResize = () => { if (fileKind() === 'sheet') scheduleSheetPages(); else updatePageCount(); };
+  window.addEventListener('resize', onPageResize);
 
 
   async function changeVisibility() {
@@ -1029,8 +1350,10 @@ export async function mount(view, params) {
           { label: 'PDF', icon: 'fileText', run: () => doExport('pdf', target) },
           { label: 'Markdown (.md)', icon: 'fileText', run: () => doExport('md', target) },
         ];
-    if (!file) items.push({ label: 'All files (.zip)', icon: 'download', run: () => doExport('zip') });
-    menu(anchor, items);
+    // Every format above exports only this file; the zip is a separate, clearly labelled bundle of the whole project.
+    if (fileList.length > 1 || !target) items.push('-', { label: 'Export all files (.zip)', icon: 'download', hint: `${fileList.length || 1} files`, run: () => doExport('zip') });
+    const head = target ? h('div', { class: 'menu-head tiny muted', style: { padding: '.45rem .8rem .2rem', maxWidth: '16rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `Export “${target.title || 'Untitled'}”`) : null;
+    menu(anchor, items, { header: head });
   }
 
   function adminMoreItems() {
@@ -1151,22 +1474,28 @@ export async function mount(view, params) {
   paintVisBadge(visBadge);
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
   const titleCluster = h('div', { class: 'proj-title-cluster' }, titleInp, titleStatus);
-  titleRow = h('div', { class: 'proj-title-row' }, titleCluster, visBadge);
+  titleRow = h('div', { class: 'proj-title-row' }, titleCluster);
+  const chromeRight = h('div', { class: 'proj-chrome-right' },
+    chromeStatus,
+    uncommittedSlot,
+    visBadge,
+    presence,
+    pchat ? h('div', { class: 'pchat-chrome' }, pchat.callButton('proj-team-call'), pchat.chatButton('proj-team-chat')) : null,
+    moreBtnMobile,
+  );
   const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
     backBtn,
     titleRow,
-    presence,
-    moreBtnMobile,
+    chromeRight,
   );
   const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
-    chromeStatus,
-    uncommittedSlot,
     histBtn, mediaBtn, excerptBtn, commentsBtn, shareBtn, importBtn, exportBtn, fullBtn, moreBtn,
   );
   const chrome = h('div', { class: 'proj-chrome' }, chromeLine1, chromeLine2);
 
   let ribbon = h('div');
   const sticky = h('div', { class: 'proj-sticky' }, chrome, ribbon);
+  if (pchat) sticky.insertBefore(pchat.banner, ribbon);
   col.append(sticky, desk, foot);
 
   const filesRail = h('nav', { class: 'proj-files', 'aria-label': 'Project files' });
@@ -1184,9 +1513,8 @@ export async function mount(view, params) {
     );
   }
   function showDocShell() {
-    if (!pageEl.querySelector(':scope > .proj-papers')) {
-      pageEl.prepend(h('div', { class: 'proj-papers', 'aria-hidden': 'true' }, h('div', { class: 'proj-paper' })));
-    }
+    // v114: one continuous white sheet; no A4 paper blocks behind the text.
+    pageEl.querySelectorAll(':scope > .proj-papers').forEach((n) => n.remove());
     if (!pageEl.querySelector('.ProseMirror') && !pageEl.querySelector(':scope > .proj-page-skeleton')) {
       pageEl.append(docPageSkeleton());
     }
@@ -1232,12 +1560,29 @@ export async function mount(view, params) {
     try { localStorage.setItem(FILES_WIDE_KEY, on ? '1' : '0'); } catch (_) {}
   }
 
+  const FILE_VIS = {
+    public: { icon: 'globe', label: 'Public', tip: 'Public: anyone who can open the project' },
+    contributors: { icon: 'users', label: 'Contributors only', tip: 'Contributors only: people on the project' },
+    private: { icon: 'lock', label: 'Private', tip: 'Private: you and the project owner' },
+  };
+  async function setFileVisibility(f, visibility) {
+    try {
+      const r = await q(`/files/${f.id}`, { method: 'PATCH', body: { visibility } });
+      const i = fileList.findIndex((x) => Number(x.id) === Number(f.id));
+      if (i >= 0) fileList[i] = { ...fileList[i], ...r.file };
+      paintFiles();
+      toast(`${f.title || 'File'} is now ${FILE_VIS[visibility].label.toLowerCase()}`, { icon: FILE_VIS[visibility].icon, ms: 1500 });
+    } catch (e) { toastErr(e); }
+  }
   function openFileMenu(anchor, f) {
+    const vis = f.visibility || 'public';
     const items = [
-      canEdit ? { label: 'Rename', icon: 'fileText', run: () => startInlineRename(f) } : null,
+      canEdit && f.canRename ? { label: 'Rename', icon: 'fileText', run: () => startInlineRename(f) } : null,
       canEdit ? { label: 'Duplicate', icon: 'copy', run: () => duplicateFileRow(f) } : null,
       { label: 'Download / Export', icon: 'download', run: () => exportMenu(anchor, f) },
-      canEdit ? { label: 'Delete', icon: 'trash', group: 'admin', run: () => trashFile(f) } : null,
+      ...(f.canSetVisibility ? ['-', ...Object.entries(FILE_VIS).map(([k, v]) => ({ label: v.label + (k === vis ? ' ✓' : ''), icon: v.icon, run: () => { if (k !== vis) setFileVisibility(f, k); } }))] : []),
+      canEdit && f.canDelete ? '-' : null,
+      canEdit && f.canDelete ? { label: 'Delete', icon: 'trash', group: 'admin', run: () => trashFile(f) } : null,
     ].filter(Boolean);
     if (!items.length) return;
     menu(anchor, items);
@@ -1322,6 +1667,7 @@ export async function mount(view, params) {
     const head = h('div', { class: 'proj-files-head' },
       toggle,
       h('span', { class: 'grow' }, 'Files'),
+      pchat ? pchat.chatButton('proj-files-chat') : null,
       trashBtn,
       canEdit ? h('button', { class: 'icon-btn', type: 'button', 'data-tip': 'New file', 'aria-label': 'New file', html: icon('plus', { size: 16 }), onclick: (e) => {
         e.stopPropagation();
@@ -1351,7 +1697,9 @@ export async function mount(view, params) {
         'data-tip': f.title || KIND_LABEL[f.kind] || 'Untitled',
         title: f.title || KIND_LABEL[f.kind] || 'Untitled',
         onclick: () => openFile(f.id),
-      }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'), more);
+      }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'),
+        f.visibility && f.visibility !== 'public' ? h('span', { class: 'proj-file-vis', 'data-tip': FILE_VIS[f.visibility].tip, 'aria-label': FILE_VIS[f.visibility].tip, html: icon(FILE_VIS[f.visibility].icon, { size: 12 }) }) : null,
+        more);
       if (canEdit) {
         btn.addEventListener('contextmenu', (e) => {
           e.preventDefault();
@@ -1396,7 +1744,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp',
+        src: '/img/templates/' + tpl.id + '.webp?v=117',
         alt: '',
         width: '480',
         height: '300',
@@ -1580,21 +1928,20 @@ export async function mount(view, params) {
     return els;
   }
 
+  // The slide canvas is a fixed 960x540 box carrying the same ancestors/CSS the editor gives a
+  // slide (.proj-page > .ProseMirror > section.proj-slide); it is scaled uniformly to fit.
+  const SLIDE_W = 960;
+  const SLIDE_H = 540;
   function fitPresentSlide() {
-    const slide = presentFrame.firstElementChild;
-    if (!slide || !presentStage) return;
-    const pad = 16;
-    const sw = Math.max(1, presentStage.clientWidth - pad * 2);
-    const sh = Math.max(1, presentStage.clientHeight - pad * 2);
-    const natW = 1600;
-    const natH = 900;
-    const scale = Math.min(sw / natW, sh / natH);
-    slide.style.width = natW + 'px';
-    slide.style.height = natH + 'px';
-    slide.style.maxWidth = 'none';
-    slide.style.maxHeight = 'none';
-    slide.style.transform = 'scale(' + scale + ')';
-    slide.style.transformOrigin = 'center center';
+    const canvas = presentFrame.firstElementChild;
+    if (!canvas || !presentStage) return;
+    const sw = Math.max(1, presentStage.clientWidth);
+    const sh = Math.max(1, presentStage.clientHeight);
+    const scale = Math.min(sw / SLIDE_W, sh / SLIDE_H);
+    canvas.style.width = SLIDE_W + 'px';
+    canvas.style.height = SLIDE_H + 'px';
+    canvas.style.transform = 'scale(' + scale + ')';
+    canvas.style.transformOrigin = 'center center';
   }
 
   function applyPresent(index) {
@@ -1607,12 +1954,20 @@ export async function mount(view, params) {
       return;
     }
     presentIndex = Math.max(0, Math.min(els.length - 1, Number(index) || 0));
-    els.forEach((el, i) => el.classList.toggle('is-current', i === presentIndex));
+    // Present is strictly read-only: never touch the editor's own slide DOM (no classes, no attributes).
+    // ProseMirror treats attribute mutations on its node DOM as edits and re-parses them, which
+    // mangled template slides (styled boxes became <strong>, slides nested) and synced the damage.
     const src = els[presentIndex];
     const clone = src.cloneNode(true);
     clone.classList.add('is-current', 'proj-present-slide');
     clone.removeAttribute('contenteditable');
-    presentFrame.replaceChildren(clone);
+    clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+    clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+    clone.querySelectorAll('.ProseMirror-trailingBreak, .ProseMirror-separator').forEach((n) => n.remove());
+    clone.querySelectorAll('.proj-shape-ui').forEach((n) => n.remove());
+    clone.querySelectorAll('.proj-shape.is-selected, .proj-shape.is-editing').forEach((n) => n.classList.remove('is-selected', 'is-editing'));
+    const canvas = h('div', { class: 'proj-page proj-present-canvas' }, h('div', { class: 'ProseMirror proj-doc' }, clone));
+    presentFrame.replaceChildren(canvas);
     presentStage.dataset.slideTheme = (app && app.dataset && app.dataset.slideTheme) || (currentFile && currentFile.theme) || 'light';
     requestAnimationFrame(fitPresentSlide);
     presentHud.replaceChildren(
@@ -1640,7 +1995,6 @@ export async function mount(view, params) {
         fsTarget.requestFullscreen().catch(() => {});
       }
     } else {
-      [...pageEl.querySelectorAll('.is-current')].forEach((el) => el.classList.remove('is-current'));
       presentFrame.replaceChildren();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       document.body.classList.remove('proj-focus');
@@ -1693,16 +2047,20 @@ export async function mount(view, params) {
       layout.className = 'proj-select';
       theme.className = 'proj-select';
     }
+    if (!canEdit) {
+      slideBar.replaceChildren();
+      slideBar.hidden = true;
+      return;
+    }
     slideBar.replaceChildren(
-      canEdit ? ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')) : null,
-      canEdit ? layout : null,
-      canEdit ? theme : null,
-      h('button', { class: 'icon-btn proj-present-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
+      ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')),
+      layout,
+      theme,
+      h('button', { class: 'icon-btn proj-present-btn', type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
     );
     const mobTheme = ribbon && ribbon.querySelector && ribbon.querySelector('.proj-slide-theme');
     if (mobTheme) mobTheme.value = currentFile.theme || 'light';
     if (ribbon && ribbon.presentBtn) {
-      ribbon.presentBtn.classList.toggle('primary', !presenting);
       ribbon.presentBtn.setAttribute('data-tip', presenting ? 'Exit present' : 'Present');
       ribbon.presentBtn.setAttribute('aria-label', presenting ? 'Exit present' : 'Present');
     }
@@ -1728,7 +2086,9 @@ export async function mount(view, params) {
       currentFile = r.file;
       fileList = r.files || fileList;
       comments = r.comments || [];
-      uncommitted = r.uncommitted || { changes: 0 };
+      commentFocus = null;
+      paintCommentMarks();
+      if (canEdit) uncommitted = r.uncommitted || { changes: 0 };
       snapshot = { html: (currentFile && currentFile.html) || '', text: (currentFile && currentFile.text) || '', json: (currentFile && currentFile.json) || '' };
     } catch (e) { toastErr(e); return; }
     app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
@@ -1806,6 +2166,17 @@ export async function mount(view, params) {
     paintTab(tab);
   }
 
+  /** Open a side panel (never toggles it closed). */
+  function openSide(tab) {
+    if (isMobile()) {
+      if (sideTab === tab && mobileSheet) { paintTab(tab); return; }
+      sideTab = tab; side.hidden = true; app.classList.remove('has-side'); openMobileTray(tab); return;
+    }
+    if (sideTab === tab && !side.hidden) { paintTab(tab); return; }
+    closeMobileSheet();
+    sideTab = tab; side.hidden = false; app.classList.add('has-side'); paintSide();
+  }
+
   function toggleSide(tab) {
     if (isMobile()) {
       if (sideTab === tab && mobileSheet) {
@@ -1841,12 +2212,12 @@ export async function mount(view, params) {
     body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
     try {
       const r = await q('/commits?limit=500');
-      uncommitted = r.uncommitted || uncommitted;
+      if (canEdit && r.uncommitted) uncommitted = r.uncommitted;
       paintChrome();
-      const head = h('div', { class: 'proj-compare-bar' },
+      const head = canEdit ? h('div', { class: 'proj-compare-bar' },
         uncommittedBtn(uncommitted, () => openCommitDialog()) || h('span', { class: 'tiny muted' }, 'Working tree is clean'),
-        canEdit ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit') : null,
-      );
+        h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit'),
+      ) : null;
       if (openCommit && openCommit.compare) {
         const d = openCommit.compare;
         body.replaceChildren(
@@ -1887,7 +2258,7 @@ export async function mount(view, params) {
         return;
       }
       const commits = r.commits || [];
-      const specials = specialCompareOptions({ commits, uncommitted: r.uncommitted, user: state.user });
+      const specials = specialCompareOptions({ commits, uncommitted: canEdit ? r.uncommitted : null, user: state.user });
       const searchRemote = commits.length >= 500
         ? async (query) => {
             const res = await q(`/commits?limit=500&q=${encodeURIComponent(query)}`);
@@ -1969,7 +2340,7 @@ export async function mount(view, params) {
           ));
         }
       }
-      body.replaceChildren(head, compareBar, timeline);
+      body.replaceChildren(...[head, compareBar, timeline].filter(Boolean));
     } catch (e) { toastErr(e); }
   }
 
@@ -2067,6 +2438,9 @@ export async function mount(view, params) {
   async function startMemberCall(userId, name, kind = 'audio') {
     if (needLogin()) return;
     if (state.user && Number(state.user.id) === Number(userId)) return toast('That’s you', { icon: 'info' });
+    // v111: on a project you're part of, a 1:1 call happens in the project chat, so it can grow into a
+    // group call (others join, or you add them) without anyone reconnecting.
+    if (pchat && kind === 'audio') return pchat.callMember(userId, name);
     try {
       const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(userId) } });
       const cm = await import('../messages/call.js');
@@ -2201,7 +2575,7 @@ export async function mount(view, params) {
             : h('span', { class: 'tiny muted' }, m.role)
         ),
         state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Message', 'aria-label': 'Message ' + m.name, onclick: () => openDraftMessage(m.userId, m.name), html: icon('messages', { size: 14 }) }) : null,
-        canEdit && state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Call', 'aria-label': 'Call ' + m.name, onclick: () => startMemberCall(m.userId, m.name, 'audio'), html: icon('phone', { size: 14 }) }) : null,
+        (canEdit || pchat) && state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Call', 'aria-label': 'Call ' + m.name, onclick: () => startMemberCall(m.userId, m.name, 'audio'), html: icon('phone', { size: 14 }) }) : null,
         canManage && m.role !== 'owner' ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Remove', onclick: async () => {
           if (!(await confirmDlg(`Remove ${m.name} from this project?`, { ok: 'Remove', danger: true }))) return;
           try { await q(`/members/${m.userId}`, { method: 'DELETE' }); members = members.filter((x) => x.userId !== m.userId); paintShare(); } catch (e) { toastErr(e); }
@@ -2214,6 +2588,12 @@ export async function mount(view, params) {
       actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => openDraftMessage(owner.userId, owner.name) }));
     } else if (owner && !state.user) {
       actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => needLogin() }));
+    }
+    if (pchat) {
+      actions.push(
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Group call', 'aria-label': 'Group call', onclick: () => pchat.groupCall(), html: icon('phone', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Chat (C)', 'aria-label': 'Chat (C)', onclick: () => pchat.openPanel(), html: icon('messages', { size: 16 }) }),
+      );
     }
     if (canEdit) {
       actions.push(
@@ -2351,27 +2731,81 @@ export async function mount(view, params) {
     body.replaceChildren(...parts);
   }
 
-  async function paintComments() {
+  /** v114: only open comments get the hairline underline; resolved and deleted ones show none. */
+  function paintCommentMarks() {
+    const esc2 = (v) => (window.CSS && CSS.escape ? CSS.escape(String(v)) : String(v).replace(/["\\]/g, ''));
+    const ids = (comments || []).filter((c) => !c.resolved && c.markId).map((c) => esc2(c.markId));
+    commentStyle.textContent = ids.length
+      ? ids.map((id) => `.proj-page .ProseMirror .proj-comment-mark[data-comment-id="${id}"]`).join(',\n') + ' { text-decoration-line: underline; cursor: pointer; }'
+      : '';
+  }
+  function jumpToComment(c) {
+    if (!c || !c.markId) return;
+    const sel = `.proj-comment-mark[data-comment-id="${window.CSS && CSS.escape ? CSS.escape(String(c.markId)) : c.markId}"]`;
+    const el = pageEl.querySelector(sel);
+    if (!el) { toast('The commented text is no longer in this file', { icon: 'info', ms: 1600 }); return; }
+    if (isMobile()) closeMobileSheet();
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // Flash via a style rule, not a class on the mark: editor DOM must never be mutated directly.
+    let flash = document.getElementById('proj-comment-flash');
+    if (!flash) { flash = document.createElement('style'); flash.id = 'proj-comment-flash'; document.head.appendChild(flash); }
+    flash.textContent = `.proj-page .ProseMirror ${sel} { background-color: color-mix(in srgb, var(--accent, #2563eb) 18%, transparent); }`;
+    clearTimeout(jumpToComment.t);
+    jumpToComment.t = setTimeout(() => { flash.textContent = ''; }, 1600);
+  }
+  async function refreshComments() {
+    try { comments = (await q('/comments')).comments || []; } catch (_) { return; }
+    paintCommentMarks();
+    if (sideTab === 'comments') paintComments({ fetch: false });
+  }
+  async function paintComments({ fetch = true } = {}) {
     const body = panelBody();
     if (!body) return;
-    body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
-    try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
-    if (panelBody() !== body) return;
-    const list = h('div', { class: 'col', style: { gap: '.7rem' } });
-    const open = comments.filter((c) => !c.resolved);
-    const done = comments.filter((c) => c.resolved);
-    const render = (c) => h('div', { class: 'shade', style: { padding: '.6rem' } },
-      h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl || c.author.avatar_url, 'xs'), h('b', { class: 'grow small' }, c.author.name), h('span', { class: 'tiny muted' }, timeAgo(c.createdAt))),
-      c.quote ? h('p', { class: 'tiny muted', style: { fontStyle: 'italic' } }, c.quote) : null,
-      h('p', { class: 'small', style: { margin: '.3rem 0 0' } }, c.body),
-      h('div', { class: 'row gap-s', style: { marginTop: '.35rem' } },
-        canEdit ? h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await q(`/comments/${c.id}/resolve`, { method: 'POST', body: { resolved: !c.resolved } }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } } }, c.resolved ? 'Reopen' : 'Resolve') : null,
-        h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await api(`/api/projects/${project.id}/comments/${c.id}`, { method: 'DELETE' }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } } }, 'Delete'),
+    if (fetch) {
+      if (!body.querySelector('.pc-notes')) body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+      try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
+      if (panelBody() !== body) return;
+      paintCommentMarks();
+    }
+    const focus = commentFocus && commentFocus.length ? new Set(commentFocus.map(String)) : null;
+    const shown = focus ? comments.filter((c) => focus.has(String(c.markId))) : comments;
+    if (focus && !shown.length) { commentFocus = null; return paintComments({ fetch: false }); }
+    const meId = state.user && Number(state.user.id);
+    const act = (ic, tip, fn, cls = '') => h('button', { class: 'icon-btn xs pc-act ' + cls, type: 'button', 'data-tip': tip, 'aria-label': tip, html: icon(ic, { size: 14 }), onclick: (e) => { e.stopPropagation(); fn(); } });
+    const resolve = async (c) => { try { await q(`/comments/${c.id}/resolve`, { method: 'POST', body: { resolved: !c.resolved } }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } };
+    const remove = async (c) => {
+      try {
+        await api(`/api/projects/${project.id}/comments/${c.id}`, { method: 'DELETE' });
+        comments = comments.filter((x) => Number(x.id) !== Number(c.id));
+        if (!comments.some((x) => String(x.markId) === String(c.markId))) { try { edApi && edApi.removeComment && edApi.removeComment(c.markId); } catch (_) {} }
+        paintCommentMarks();
+        notifyCommentsChanged();
+        paintComments();
+      } catch (e) { toastErr(e); }
+    };
+    const render = (c) => h('div', { class: 'pc-note' + (c.resolved ? ' is-resolved' : ''), role: 'button', tabindex: '0', 'data-tip': 'Show in the document', onclick: () => jumpToComment(c), onkeydown: (e) => { if (e.key === 'Enter') jumpToComment(c); } },
+      h('div', { class: 'pc-line1' },
+        h('b', { class: 'pc-name' }, (c.author && (c.author.name || c.author.username)) || 'Someone'),
+        h('span', { class: 'pc-time', title: c.createdAt ? new Date(c.createdAt).toLocaleString() : '' }, timeAgo(c.createdAt)),
+        h('span', { class: 'pc-acts' },
+          canEdit ? (c.resolved ? act('undo', 'Reopen', () => resolve(c)) : act('check', 'Resolve', () => resolve(c))) : null,
+          (canManage || Number(c.author.id) === meId) ? act('trash', 'Delete', () => remove(c), 'pc-del') : null,
+        ),
       ),
+      c.quote ? h('div', { class: 'pc-quote', title: c.quote }, c.quote) : null,
+      h('div', { class: 'pc-body' }, c.body),
     );
+    const list = h('div', { class: 'pc-notes' });
+    if (focus) {
+      list.append(h('div', { class: 'pc-focus' },
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'All comments', 'aria-label': 'All comments', html: icon('chevronLeft', { size: 16 }), onclick: () => { commentFocus = null; paintComments({ fetch: false }); } }),
+        h('span', { class: 'tiny muted' }, `${shown.length} comment${shown.length === 1 ? '' : 's'} on this text`)));
+    }
+    const open = shown.filter((c) => !c.resolved);
+    const done = shown.filter((c) => c.resolved);
     if (!comments.length) list.append(h('p', { class: 'tiny muted' }, 'Select text in the document and click Comment to leave a note.'));
     open.forEach((c) => list.append(render(c)));
-    if (done.length) { list.append(h('p', { class: 'tiny muted', style: { marginTop: '.6rem' } }, 'Resolved')); done.forEach((c) => list.append(render(c))); }
+    if (done.length) { list.append(h('div', { class: 'pc-section' }, 'Resolved')); done.forEach((c) => list.append(render(c))); }
     body.replaceChildren(list);
   }
 
@@ -2408,9 +2842,7 @@ export async function mount(view, params) {
     if (typeof msg === 'string') {
       try { msg = JSON.parse(msg); } catch (_) { return; }
     }
-    if (msg && msg.type === 'comments') {
-      if (sideTab === 'comments') paintComments();
-    }
+    if (msg && msg.type === 'comments') refreshComments();
   }
 
   async function addComment() {
@@ -2438,6 +2870,7 @@ export async function mount(view, params) {
         if (!comments.some((c) => Number(c.id) === id)) comments = [r.comment, ...comments];
       }
       try { edApi.insertComment(markId); } catch (_) {}
+      paintCommentMarks();
       notifyCommentsChanged();
       toast('Comment added', { icon: 'chat', ms: 1200 });
       if (sideTab === 'comments') paintComments();
@@ -2491,9 +2924,14 @@ export async function mount(view, params) {
 
   async function bootEditor() {
     const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
-    const { createProjectEditor } = await import(`/vendor/project-editor/index.js?v=${ver}`);
+    const edMod = await import(`/vendor/project-editor/index.js?v=${ver}`);
+    const { createProjectEditor } = edMod;
+    pageMod = edMod;
     const user = state.user || { displayName: 'Visitor' };
     const kind = (currentFile && currentFile.kind) || 'doc';
+    // Page size, margins, layout and zoom are in place before the editor lays the text out.
+    applyPageSetup();
+    paintStatus();
     if (kind === 'sheet') {
       const { createProjectSheet } = await import(`/vendor/project-editor/index.js?v=${ver}`);
       const user = state.user || { displayName: 'Visitor' };
@@ -2520,12 +2958,14 @@ export async function mount(view, params) {
         },
         onUpdate: ({ text, json, words: w, chars: c, dirty }) => {
           words = w; chars = c;
-          if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json);
+          if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json, { local: true });
+          scheduleSheetPages();
           foot.querySelector('.words').textContent = `${w} cell${w === 1 ? '' : 's with values'} · ${c} characters`;
         },
       });
       allowSave = true;
-      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi) });
+      scheduleSheetPages();
+      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi), onPageSetup: openPageSetupMenu, onObject: openObjectMenu });
       if (edApi && edApi.attachFormulaBar && nextRibbon.fx) edApi.attachFormulaBar(nextRibbon.fx);
       nextRibbon.sync && nextRibbon.sync();
       pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
@@ -2597,9 +3037,9 @@ export async function mount(view, params) {
         presence.replaceChildren(...list.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
         presence.title = list.map((p) => p.name).join(', ');
       },
-      onUpdate: ({ html, text, words: w, chars: c }) => {
+      onUpdate: ({ html, text, words: w, chars: c, local }) => {
         words = w; chars = c;
-        if (canEdit && allowSave) pushSnapshot(html, text);
+        if (canEdit && allowSave && local !== false) pushSnapshot(html, text, snapshot.json, { local: true });
         foot.querySelector('.words').textContent = `${w} word${w === 1 ? '' : 's'} · ${c} characters`;
       },
     });
@@ -2611,6 +3051,8 @@ export async function mount(view, params) {
       onComment: addComment,
       onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
       onSheetEmbed: openInsertSheetEmbed,
+      onPageSetup: openPageSetupMenu,
+      onObject: openObjectMenu,
       kind,
       onTemplate: (tpl, mode) => applyTemplateToEditor(kind, tpl, mode, edApi),
       slide: kind === 'slides' ? {
@@ -2675,8 +3117,71 @@ export async function mount(view, params) {
     pageEl.append(h('p', { class: 'muted' }, 'The editor could not start. You can still export the last saved version.'));
   }
 
+  paintCommentMarks();
+  // v114: clicking commented text opens the comments panel with just that text's comments.
+  const onMarkClick = (e) => {
+    const t = e.target && e.target.closest ? e.target.closest('.proj-comment-mark[data-comment-id]') : null;
+    if (!t || !pageEl.contains(t)) return;
+    const ids = [];
+    for (let n = t; n && n !== pageEl; n = n.parentElement) if (n.dataset && n.dataset.commentId) ids.push(n.dataset.commentId);
+    const live = ids.filter((id) => comments.some((c) => String(c.markId) === String(id) && !c.resolved));
+    if (!live.length) return;
+    commentFocus = live;
+    if (sideTab === 'comments' && (mobileSheet || !side.hidden)) paintComments({ fetch: false });
+    else openSide('comments');
+  };
+  pageEl.addEventListener('click', onMarkClick);
+
+  // v114: live file and comment updates for everyone on the project (user socket), no refresh needed.
+  let liveT = null;
+  const liveKinds = new Set();
+  const onProjectEvent = (ev) => {
+    const m = ev && ev.detail;
+    if (!m || Number(m.projectId) !== Number(project.id)) return;
+    liveKinds.add(m.kind + ':' + (m.fileId == null ? '' : m.fileId));
+    clearTimeout(liveT);
+    liveT = setTimeout(applyLive, 150);
+  };
+  async function applyLive() {
+    const kinds = [...liveKinds]; liveKinds.clear();
+    const has = (k) => kinds.some((x) => x.startsWith(k));
+    if (has('file-') || has('files-')) {
+      try {
+        const r = await q('/files');
+        fileList = r.files || fileList;
+        const still = currentFile && fileList.some((f) => Number(f.id) === Number(currentFile.id));
+        if (currentFile && !still && fileList[0]) {
+          toast('That file was removed or made private', { icon: 'info', ms: 1800 });
+          await openFile(fileList[0].id);
+        } else {
+          if (currentFile) {
+            const f = fileList.find((x) => Number(x.id) === Number(currentFile.id));
+            const before = JSON.stringify(currentFile.pageSetup || null);
+            if (f) currentFile = { ...currentFile, ...f };
+            // Someone changed the page size or margins: re-lay the pages out here too.
+            if (f && JSON.stringify(currentFile.pageSetup || null) !== before) applyPageSetup();
+          }
+          paintFiles();
+        }
+      } catch (_) {}
+    }
+    if (has('comment-')) {
+      const mine = kinds.filter((x) => x.startsWith('comment-')).some((x) => { const fid = x.split(':')[1]; return !fid || !currentFile || Number(fid) === Number(currentFile.id); });
+      if (mine) refreshComments();
+    }
+    if (has('committed') && sideTab === 'history') paintHistory();
+  }
+  liveBus.addEventListener('project-event', onProjectEvent);
+
   return {
     unmount() {
+      try { liveBus.removeEventListener('project-event', onProjectEvent); } catch (_) {}
+      clearTimeout(liveT);
+      try { commentStyle.remove(); } catch (_) {}
+      document.removeEventListener('keydown', onSaveKey);
+      window.removeEventListener('resize', onPageResize);
+      clearTimeout(sheetT);
+      try { if (pchat) pchat.destroy(); } catch (_) {}
       try { destroyCompareCombos(); } catch (_) {}
       try { closeMobileSheet(); } catch (_) {}
       try { if (edApi) edApi.destroy(); } catch (_) {}

@@ -81,14 +81,20 @@ module.exports = function routes(route, { requireUser, httpError, int, db }) {
   route('POST', '/api/messages/push/subscribe', async (ctx) => { const u = await me(ctx); return push.subscribe(u.id, await ctx.body(8 * 1024), ctx.req.headers['user-agent']); });
   route('POST', '/api/messages/push/unsubscribe', async (ctx) => { const u = await me(ctx); return push.unsubscribe(u.id, (await ctx.body(8 * 1024)).endpoint); });
 
-  route('POST', `${C}/calls`, async (ctx, [id]) => { const u = await me(ctx); return { $status: 201, $body: await calls.start(u, int(id), (await ctx.body()).kind) }; });
+  route('POST', `${C}/calls`, async (ctx, [id]) => {
+    const u = await me(ctx); const b = await ctx.body();
+    return { $status: 201, $body: await calls.start(u, int(id), b.kind, Array.isArray(b.ring) ? { ring: b.ring.slice(0, 64) } : {}) };
+  });
+  route('POST', '/api/messages/calls/([0-9a-f-]{36})/invite', async (ctx, [cid]) => { const u = await me(ctx); const b = await ctx.body(); return calls.invite(u, cid, b.userIds || b.userId); });
   route('GET', '/api/messages/calls/current', async (ctx) => calls.current(await me(ctx)));
-  route('POST', '/api/messages/calls/([0-9a-f-]{36})/(accept|decline|leave|video|token)', async (ctx, [cid, action]) => {
+  route('POST', '/api/messages/calls/([0-9a-f-]{36})/moderate', async (ctx, [cid]) => { const u = await me(ctx); const b = await ctx.body(); return calls.moderate(u, cid, String(b.action || ''), b.userId); });
+  route('POST', '/api/messages/calls/([0-9a-f-]{36})/(accept|decline|leave|video|token|end)', async (ctx, [cid, action]) => {
     const u = await me(ctx);
     if (action === 'accept') return calls.accept(u, cid);
     if (action === 'decline') return calls.decline(u, cid);
     if (action === 'leave') return calls.leave(u, cid);
     if (action === 'video') return calls.upgradeVideo(u, cid);
+    if (action === 'end') return calls.endForAll(u, cid);
     return calls.refreshToken(u, cid);
   });
 

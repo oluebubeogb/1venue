@@ -3,8 +3,12 @@ const { q, one, many } = require('../../core/db');
 
 const KINDS = new Set(['doc', 'sheet', 'slides']);
 const THEMES = new Set(['light', 'dark', 'accent', 'muted']);
+/** Who can open a file: anyone who can open the project, people on the project, or only its creator and the owner. */
+const VISIBILITIES = new Set(['public', 'contributors', 'private']);
 const TITLES = { doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
 const { MIN_ROWS } = require('./sheet-csv');
+
+const pageSetup = require('./page-setup');
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status, expose: true });
@@ -19,6 +23,9 @@ function shapeFile(row, extra = {}) {
     title: row.title,
     position: Number(row.position) || 0,
     theme: row.theme || 'light',
+    createdBy: row.created_by != null ? Number(row.created_by) : null,
+    visibility: VISIBILITIES.has(row.visibility) ? row.visibility : 'public',
+    pageSetup: pageSetup.normalize(row.page_setup || null),
     html: extra.includeSnapshot ? (row.latest_snapshot_html || '') : undefined,
     text: extra.includeSnapshot ? (row.latest_snapshot_text || '') : undefined,
     json: extra.includeSnapshot ? (row.latest_snapshot_json || '') : undefined,
@@ -110,7 +117,7 @@ function defaultContent(kind) {
   return { html: '', text: '', json: '' };
 }
 
-async function createFile(projectId, { kind = 'doc', title, theme, html, text, json } = {}) {
+async function createFile(projectId, { kind = 'doc', title, theme, html, text, json, createdBy = null, visibility = 'public' } = {}) {
   const k = KINDS.has(kind) ? kind : 'doc';
   const name = String(title || TITLES[k] || 'Untitled').trim().slice(0, 120) || TITLES[k] || 'Untitled';
   const th = THEMES.has(theme) ? theme : 'light';
@@ -118,9 +125,10 @@ async function createFile(projectId, { kind = 'doc', title, theme, html, text, j
   const position = await nextPosition(projectId);
   const row = await one(
     `INSERT INTO project_files
-       (project_id, kind, title, position, theme, latest_snapshot_html, latest_snapshot_text, latest_snapshot_json)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [projectId, k, name, position, th, html != null ? String(html) : seed.html, text != null ? String(text) : seed.text, json != null ? String(json) : seed.json]
+       (project_id, kind, title, position, theme, latest_snapshot_html, latest_snapshot_text, latest_snapshot_json, created_by, visibility)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [projectId, k, name, position, th, html != null ? String(html) : seed.html, text != null ? String(text) : seed.text, json != null ? String(json) : seed.json,
+      createdBy ? Number(createdBy) : null, VISIBILITIES.has(visibility) ? visibility : 'public']
   );
   await q(`INSERT INTO project_file_documents (file_id, data) VALUES ($1, NULL)`, [row.id]);
   await touchProject(projectId);
@@ -135,6 +143,8 @@ async function updateFile(projectId, fileId, patch = {}) {
   const add = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
   if (patch.title != null) add('title', String(patch.title).trim().slice(0, 120) || row.title || 'Untitled');
   if (patch.theme != null && THEMES.has(patch.theme)) add('theme', patch.theme);
+  if (patch.visibility != null && VISIBILITIES.has(patch.visibility)) add('visibility', patch.visibility);
+  if (patch.pageSetup != null) add('page_setup', JSON.stringify(pageSetup.normalize(patch.pageSetup)));
   if (patch.position != null && Number.isFinite(Number(patch.position))) add('position', Number(patch.position));
   if (patch.html != null) add('latest_snapshot_html', String(patch.html));
   if (patch.text != null) add('latest_snapshot_text', String(patch.text));
@@ -257,7 +267,7 @@ async function pickPresentationFile(projectId, fileId) {
 }
 
 
-async function duplicateFile(projectId, fileId) {
+async function duplicateFile(projectId, fileId, createdBy = null) {
   const src = await getFile(projectId, fileId, { includeSnapshot: true });
   if (!src) throw fail(404, 'File not found');
   const others = await listFiles(projectId);
@@ -276,14 +286,32 @@ async function duplicateFile(projectId, fileId) {
     html: src.html,
     text: src.text,
     json: src.json,
+    createdBy,
+    visibility: src.visibility,
   });
+  if (src.pageSetup) await one('UPDATE project_files SET page_setup=$1 WHERE id=$2 RETURNING id', [JSON.stringify(src.pageSetup), created.id]);
+  created.pageSetup = src.pageSetup || created.pageSetup;
   const doc = await loadFileDocument(fileId);
   if (doc) await saveFileDocument(created.id, doc);
   return created;
 }
 
+/**
+ * What a person may do with a file. ownerId is the project owner; member is true for anyone on the project.
+ * Owner: everything. Creator: see, rename, delete, change visibility of their own file. Others: see it if its
+ * visibility allows; never rename, delete, or change visibility.
+ */
+function fileAccess(file, { userId = null, ownerId = null, member = false } = {}) {
+  const uid = userId ? Number(userId) : 0;
+  const isOwner = !!uid && Number(ownerId) === uid;
+  const isCreator = !!uid && file && file.createdBy != null && Number(file.createdBy) === uid;
+  const vis = (file && file.visibility) || 'public';
+  const see = isOwner || isCreator || vis === 'public' || (vis === 'contributors' && !!member);
+  return { see, rename: isOwner || isCreator, remove: isOwner || isCreator, setVisibility: isOwner || isCreator, isOwner, isCreator };
+}
+
 module.exports = {
-  KINDS, THEMES, TITLES,
+  KINDS, THEMES, TITLES, VISIBILITIES, fileAccess,
   shapeFile, listFiles, getFile, getFileById, getFileRow, defaultFile, resolveFile,
   createFile, updateFile, duplicateFile, softDeleteFile, restoreFile, reorderFiles,
   saveFileDocument, loadFileDocument, allText, rollupProject, ensureProjectFiles,

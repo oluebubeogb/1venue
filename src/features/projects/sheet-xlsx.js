@@ -3,6 +3,8 @@ const ExcelJS = require('exceljs');
 const { sheetToJson, MAX_ROWS, MAX_COLS } = require('./sheet-csv');
 const { asWorkbook, packWorkbook, normalizeSheet, workbookToJson } = require('./sheet-book');
 
+const pageSetup = require('./page-setup');
+
 function colName(x, y) {
   let n = Number(x), s = '';
   while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
@@ -24,6 +26,30 @@ function cssToArgb(css) {
   return m ? 'FF' + m[1].toUpperCase() : 'FF111827';
 }
 
+/** Any CSS colour (hex, rgb(), rgba(), names) -> ARGB, or null. */
+function anyCssToArgb(css) {
+  const c = require('./export-rich').solidHex(css);
+  return c ? 'FF' + c : null;
+}
+
+const CUR_SYMBOLS = {
+  NGN: '₦', USD: '$', EUR: '€', GBP: '£', GHS: 'GH₵', KES: 'KSh', ZAR: 'R', XOF: 'CFA', XAF: 'FCFA', EGP: 'E£', TZS: 'TSh', UGX: 'USh', RWF: 'RF',
+  ETB: 'Br', MAD: 'MAD', INR: '₹', JPY: '¥', CNY: '¥', CAD: 'CA$', AUD: 'A$', NZD: 'NZ$', AED: 'AED', SAR: 'SAR', BRL: 'R$', MXN: 'MX$', CHF: 'CHF',
+  SEK: 'kr', NOK: 'kr', DKK: 'kr', PLN: 'zł', TRY: '₺', KRW: '₩', SGD: 'S$', HKD: 'HK$', PHP: '₱', IDR: 'Rp', PKR: 'Rs', BDT: '৳',
+};
+const ZERO_DEC = new Set(['JPY', 'KRW', 'UGX', 'RWF', 'XOF', 'XAF', 'IDR']);
+/** Platform number format -> Excel numFmt ("cur:NGN" -> "₦"#,##0.00). */
+function excelNumFmt(fmt) {
+  const s = String(fmt || '');
+  const m = /^cur:([A-Z]{3})$/.exec(s);
+  if (m) {
+    const sym = CUR_SYMBOLS[m[1]] || m[1];
+    const body = ZERO_DEC.has(m[1]) ? '#,##0' : '#,##0.00';
+    return `"${sym}"${body};-"${sym}"${body}`;
+  }
+  return s;
+}
+
 function borderWidthToExcel(w) {
   const n = parseFloat(w);
   if (n >= 3) return 'thick';
@@ -43,7 +69,8 @@ function parseCssBorder(css) {
   const w = /(\d+(?:\.\d+)?)px/.exec(s);
   const c = /#([0-9A-Fa-f]{3,8})/.exec(s);
   if (!s || s === 'none' || s === '0') return null;
-  let color = c ? c[0] : '#111827';
+  const rgbm = /rgba?\([^)]*\)/i.exec(s);
+  let color = c ? c[0] : (rgbm && anyCssToArgb(rgbm[0]) ? '#' + anyCssToArgb(rgbm[0]).slice(2) : '#111827');
   if (color.length === 4) color = '#' + color.slice(1).split('').map((ch) => ch + ch).join('');
   return { w: w ? Number(w[1]) : 1, color, style: s };
 }
@@ -86,24 +113,46 @@ function colIndex(letters) {
 }
 
 
-function writeWorksheet(wb, sheet, title) {
+function writeWorksheet(wb, sheet, title, setup) {
   const name = String((sheet && sheet.name) || title || 'Sheet').slice(0, 31) || 'Sheet';
   const ws = wb.addWorksheet(name);
   const grid = sheetToJson(sheet);
   const extra = extrasFromJson(sheet);
   for (const row of grid.data) {
     const values = row.map((cell) => {
+      if (typeof cell === 'number') return cell;
       const s = cell == null ? '' : String(cell);
       if (/^=/.test(s)) return { formula: s.slice(1) };
+      // Numbers stay numbers so number/currency formats apply in Excel (and in the PDF render).
+      const n = s.trim().replace(/,/g, '');
+      if (/^-?\d+(\.\d+)?$/.test(n) && n.length < 16 && !/^0\d/.test(n)) return Number(n);
       return s;
     });
     ws.addRow(values);
   }
+  for (let c = 1; c <= Math.max(1, grid.cols); c++) {
+    try { if (!ws.getColumn(c).width) ws.getColumn(c).width = 14; } catch (_) {}
+  }
+  // The file's page setup: paper, orientation and margins. Columns fit one page wide; rows flow onto as many pages
+  // as needed, and a text header row repeats at the top of every printed page.
+  const pg = pageSetup.dims(setup);
+  ws.pageSetup = {
+    ...(ws.pageSetup || {}),
+    orientation: pg.setup.orientation, paperSize: pg.excelPaper,
+    fitToPage: true, fitToWidth: 1, fitToHeight: 0, showGridLines: true, horizontalCentered: false,
+    margins: { left: pg.inches.left, right: pg.inches.right, top: pg.inches.top, bottom: pg.inches.bottom, header: 0.3, footer: 0.3 },
+  };
+  const head = grid.data && grid.data[0];
+  if (grid.data && grid.data.length > 2 && head && head.some((v) => v != null && String(v).trim()) && head.every((v) => v == null || String(v).trim() === '' || (!/^=/.test(String(v)) && !/^-?[\d.,]+$/.test(String(v).trim())))) {
+    ws.pageSetup.printTitlesRow = '1:1';
+  }
+  ws.headerFooter = { oddFooter: '&C&"Calibri"&9Page &P of &N' };
+  ws.properties.defaultRowHeight = 18;
 
   for (const [i, w] of Object.entries(extra.colWidths || {})) {
     const n = parseInt(w, 10);
     if (n > 0) {
-      try { ws.getColumn(Number(i) + 1).width = Math.max(1, n / 8); } catch (_) {}
+      try { ws.getColumn(Number(i) + 1).width = Math.max(1, Math.round((n / 8) * 10) / 10); } catch (_) {}
     }
   }
   for (const [i, h] of Object.entries(extra.rowHeights || {})) {
@@ -118,7 +167,7 @@ function writeWorksheet(wb, sheet, title) {
       const nameA1 = colName(x, y);
       const cell = ws.getCell(y + 1, x + 1);
       const fmt = extra.formats[nameA1] || (extra.formats.cols && extra.formats.cols[x]);
-      if (fmt) cell.numFmt = String(fmt);
+      if (fmt) cell.numFmt = excelNumFmt(fmt);
       const wrapOn = extra.wrap[nameA1] === true || (extra.styles[nameA1] && /white-space\s*:\s*pre-wrap/.test(extra.styles[nameA1]));
       const wrapOff = extra.wrap[nameA1] === false;
       if (wrapOn) cell.alignment = Object.assign({}, cell.alignment, { wrapText: true });
@@ -137,14 +186,29 @@ function writeWorksheet(wb, sheet, title) {
 
       const css = extra.styles[nameA1];
       if (css) {
-        if (/font-weight\s*:\s*bold/.test(css)) cell.font = Object.assign({}, cell.font, { bold: true });
-        if (/font-style\s*:\s*italic/.test(css)) cell.font = Object.assign({}, cell.font, { italic: true });
-        const color = css.match(/(?:^|;)\s*color\s*:\s*(#[0-9A-Fa-f]{6})/);
-        if (color) cell.font = Object.assign({}, cell.font, { color: { argb: cssToArgb(color[1]) } });
-        const fill = css.match(/background(?:-color)?\s*:\s*(#[0-9A-Fa-f]{6})/);
-        if (fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cssToArgb(fill[1]) } };
-        const align = css.match(/text-align\s*:\s*(left|center|right)/);
+        const st = {};
+        String(css).split(';').forEach((p) => { const i = p.indexOf(':'); if (i > 0) st[p.slice(0, i).trim().toLowerCase()] = p.slice(i + 1).trim(); });
+        const font = Object.assign({}, cell.font);
+        if (st['font-weight'] && (/bold/.test(st['font-weight']) || Number(st['font-weight']) >= 600)) font.bold = true;
+        if (/italic/.test(st['font-style'] || '')) font.italic = true;
+        const deco = st['text-decoration'] || st['text-decoration-line'] || '';
+        if (/underline/.test(deco)) font.underline = true;
+        if (/line-through/.test(deco)) font.strike = true;
+        const fc = st.color && anyCssToArgb(st.color);
+        if (fc) font.color = { argb: fc };
+        if (st['font-size']) { const px = parseFloat(st['font-size']); if (px > 0) font.size = /pt/.test(st['font-size']) ? px : Math.round(px * 0.75 * 10) / 10; }
+        if (st['font-family']) {
+          const fam = st['font-family'].split(',')[0].replace(/["']/g, '').trim();
+          font.name = !fam || /^(inter|carlito)$/i.test(fam) ? 'Calibri' : fam;
+        }
+        if (Object.keys(font).length) cell.font = font;
+        const bg = st['background-color'] || st.background;
+        const fill = bg && anyCssToArgb((/(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i.exec(bg) || [bg])[0]);
+        if (fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } };
+        const align = /^(left|center|right|justify)$/.exec(st['text-align'] || '');
         if (align) cell.alignment = Object.assign({}, cell.alignment, { horizontal: align[1] });
+        const va = ({ top: 'top', middle: 'middle', bottom: 'bottom' })[st['vertical-align']];
+        if (va) cell.alignment = Object.assign({}, cell.alignment, { vertical: va });
       }
     }
   }
@@ -164,11 +228,37 @@ function writeWorksheet(wb, sheet, title) {
   return ws;
 }
 
-async function toXlsx(json, title = 'Sheet') {
+/** Sheet objects (shapes, text boxes) become pictures anchored to their top-left cell. */
+async function addShapeImages(wb, ws, sheet) {
+  const list = (sheet && sheet.shapes) || [];
+  if (!list.length || !ws) return;
+  const shapes = require('./shapes');
+  const sharp = require('sharp');
+  const colW = (c) => Number((sheet.colWidths || {})[c]) || 100;
+  const rowH = (r) => Number((sheet.rowHeights || {})[r]) || 25;
+  for (const raw of list.slice(0, 200)) {
+    const m = shapes.normalizeSheetShape(raw);
+    if (!m) continue;
+    let col = m.anchorCol || 0, row = m.anchorRow || 0, dx = m.anchorDx || 0, dy = m.anchorDy || 0;
+    while (dx >= colW(col)) { dx -= colW(col); col += 1; }
+    while (dy >= rowH(row)) { dy -= rowH(row); row += 1; }
+    dx = Math.max(0, dx); dy = Math.max(0, dy);
+    try {
+      const png = await sharp(Buffer.from(shapes.standaloneSvg(m, { scale: 2 })), { density: 96 }).png().toBuffer();
+      const id = wb.addImage({ buffer: png, extension: 'png' });
+      ws.addImage(id, { tl: { col: col + dx / colW(col), row: row + dy / rowH(row) }, ext: { width: Math.max(2, m.w), height: Math.max(2, m.h || 2) }, editAs: 'oneCell' });
+    } catch (_) { /* a broken object never blocks the workbook */ }
+  }
+}
+
+async function toXlsx(json, title = 'Sheet', setup = null) {
   const wb = new ExcelJS.Workbook();
   const book = asWorkbook(json);
-  for (const sheet of book.sheets) writeWorksheet(wb, sheet, title);
-  if (!wb.worksheets.length) writeWorksheet(wb, book, title);
+  for (const sheet of book.sheets) {
+    const ws = writeWorksheet(wb, sheet, title, setup);
+    await addShapeImages(wb, ws, sheet);
+  }
+  if (!wb.worksheets.length) writeWorksheet(wb, book, title, setup);
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
 }

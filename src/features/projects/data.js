@@ -1,6 +1,8 @@
 const crypto = require('node:crypto');
 const { q, one, many, tx } = require('../../core/db');
 const { diffLines } = require('./diff');
+/** v111: keep the project's Messages group in step with project_members (never throws). */
+const chatSync = (projectId) => require('./chat').sync(projectId);
 const { normalizeText, isRepeatOf } = require('./ydoc');
 
 const ROLES = ['owner', 'editor', 'viewer'];
@@ -260,6 +262,29 @@ async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', 
   const order = sort === 'newest' ? 'p.created_at DESC, p.id DESC' : 'p.updated_at DESC, p.id DESC';
   const cap = Math.min(200, Math.max(1, Number(limit) || 80));
   const terms = String(q || '').trim();
+  if (!userId) {
+    if (f === 'mine' || f === 'shared') return [];
+    const params = [];
+    const where = ["p.visibility='public'"];
+    if (terms) {
+      params.push('%' + terms.replace(/[%_\\]/g, '') + '%');
+      where.push(`(p.title ILIKE $${params.length} OR COALESCE(p.description,'') ILIKE $${params.length} OR COALESCE(p.excerpt,'') ILIKE $${params.length})`);
+    }
+    const rows = await many(
+      `SELECT p.*, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
+         FROM projects p
+         JOIN users o ON o.id=p.owner_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY ${order}
+        LIMIT ${cap}`,
+      params
+    );
+    const out = [];
+    for (const r of rows) {
+      out.push(shapeProject(await ensureCanonicalSlug(r), { role: null }));
+    }
+    return out;
+  }
   const params = [userId];
   const where = [];
   if (f === 'mine') where.push('p.owner_id=$1');
@@ -341,8 +366,9 @@ async function create({ ownerId, title, description = '', visibility = 'private'
     [project.id, ownerId, colorFor(ownerId)]
   );
   await q(`INSERT INTO project_documents (project_id, data) VALUES ($1, NULL)`, [project.id]);
-  await require('./files').createFile(project.id, { kind: 'doc', title: name });
+  await require('./files').createFile(project.id, { kind: 'doc', title: name, createdBy: ownerId });
   const owner = await one('SELECT display_name AS owner_name, username AS owner_username, avatar_url AS owner_avatar FROM users WHERE id=$1', [ownerId]);
+  await chatSync(project.id);
   return shapeProject({ ...project, ...owner }, { role: 'owner' });
 }
 
@@ -360,10 +386,14 @@ async function update(projectId, patch) {
   if (!sets.length) return getBySlugOrId(projectId);
   vals.push(projectId);
   await q(`UPDATE projects SET ${sets.join(', ')}, updated_at=NOW() WHERE id=$${vals.length}`, vals);
+  if (patch.title != null) await chatSync(projectId);
   return getBySlugOrId(projectId).then(shapeProject);
 }
 
 async function remove(projectId) {
+  // The project chat's messages live in chat_messages keyed by conversation_id (no FK), so clear them first.
+  await q('DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id=$1)', [projectId]).catch(() => {});
+  await q('DELETE FROM conversations WHERE project_id=$1', [projectId]).catch(() => {});
   await q('DELETE FROM projects WHERE id=$1', [projectId]);
 }
 
@@ -385,6 +415,7 @@ async function addMember(projectId, userId, role = 'editor') {
      ON CONFLICT (project_id, user_id) DO UPDATE SET role=EXCLUDED.role`,
     [projectId, userId, r, colorFor(userId)]
   );
+  await chatSync(projectId);
   return membership(projectId, userId).then(shapeMember);
 }
 
@@ -402,6 +433,7 @@ async function removeMember(projectId, userId) {
   if (!mem) return;
   if (mem.role === 'owner') throw Object.assign(new Error('The owner cannot be removed'), { status: 400, expose: true });
   await q('DELETE FROM project_members WHERE project_id=$1 AND user_id=$2', [projectId, userId]);
+  await chatSync(projectId);
 }
 
 function inviteStatus(inv) {
@@ -742,35 +774,64 @@ async function resolveCompareRef(projectId, ref, fileId) {
 
 async function createCommit({ projectId, authorId, message, description = '', html = '', text = '', snapshot = null, parentId = null, fileId = null, json = null }) {
   const files = require('./files');
+  const uncommitted = require('./uncommitted');
   let fid = fileId ? Number(fileId) : 0;
   if (!fid) {
     const f = await files.defaultFile(projectId);
     fid = f && f.id;
   }
-  const msg = String(message || '').trim().slice(0, 160) || 'Update';
-  const desc = String(description || '').trim().slice(0, 2000);
+  const file = fid ? await files.getFile(projectId, fid, { includeSnapshot: true }) : null;
+  const kind = file && file.kind;
   const parent = parentId
     ? await one('SELECT * FROM project_commits WHERE id=$1 AND project_id=$2', [parentId, projectId])
     : await latestCommit(projectId, fid);
+  if (file && (html != null || text != null || json != null)) {
+    await uncommitted.recordUserEdit({
+      file,
+      userId: authorId,
+      kind,
+      incoming: {
+        html: html != null ? html : (file.html || ''),
+        text: text != null ? text : (file.text || ''),
+        json: json != null ? json : (file.json || ''),
+      },
+      head: parent,
+    });
+  }
+  const personal = fid ? await uncommitted.loadPersonal(fid, authorId) : null;
+  if (file && (!personal || !(Number(personal.additions || 0) + Number(personal.deletions || 0)))) {
+    const err = new Error('Nothing to commit');
+    err.status = 400;
+    err.expose = true;
+    throw err;
+  }
+  const htmlOut = personal ? String(personal.html || '') : String(html || '');
+  const after = personal ? String(personal.text || '') : String(text || '');
+  const jsonOut = personal ? personal.json : json;
+  const msg = String(message || '').trim().slice(0, 160) || 'Update';
+  const desc = String(description || '').trim().slice(0, 2000);
   const before = parent ? parent.plain_text || '' : '';
-  const after = String(text || '');
   const d = diffLines(before, after);
   const hash = await uniqueHash();
+  const storedSnapshot = uncommitted.encodeSnapshot({ html: htmlOut, json: jsonOut, kind }) || snapshot || null;
   const row = await one(
     `INSERT INTO project_commits
        (project_id, author_id, hash, message, description, parent_id, snapshot, html, plain_text, additions, deletions, file_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      RETURNING *`,
-    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, snapshot, String(html || ''), after, d.additions, d.deletions, fid || null]
+    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, storedSnapshot, htmlOut, after, d.additions, d.deletions, fid || null]
   );
-  if (fid) {
-    const patch = { html: String(html || ''), text: after };
-    if (json != null) patch.json = json;
+  if (fid) await uncommitted.clearUser(fid, authorId);
+  if (fid) await uncommitted.rebaseUncommitted(fid, { html: htmlOut, text: after, json: jsonOut }, parent, kind);
+  const others = fid ? await uncommitted.remainingOnFile(fid) : false;
+  if (fid && !others) {
+    const patch = { html: htmlOut, text: after };
+    if (jsonOut != null) patch.json = jsonOut;
     await files.updateFile(projectId, fid, patch);
-  } else {
+  } else if (!fid) {
     await q(
       `UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3, updated_at=NOW() WHERE id=$1`,
-      [projectId, String(html || ''), after]
+      [projectId, htmlOut, after]
     );
   }
   const full = await getCommit(projectId, row.id);
@@ -933,6 +994,10 @@ module.exports = {
   requestJoin, listRequests, resolveRequest, pendingRequest,
   saveDocument, loadDocument,
   latestCommit, getCommit, listCommits, resolveCompareRef, createCommit, compareCommits, uncommittedDiff,
+  uncommittedForUser: require("./uncommitted").uncommittedForUser,
+  recordUserEdit: require("./uncommitted").recordUserEdit,
+  sameSnapshot: require("./uncommitted").sameSnapshot,
+  emptyUncommitted: require("./uncommitted").emptyUncommitted,
   listMedia, addMedia, getMedia, removeMedia,
   activeShare, shareInMeeting, updateSharePresent, endShare,
   listComments, addComment, resolveComment, removeComment,
