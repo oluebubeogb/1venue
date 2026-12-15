@@ -1128,7 +1128,7 @@ iframe.present-project {
   position: relative;
 }
 .tl-item.on {
-  border-color: var(--g-content);
+  border-color: var(--g-media, #2563eb);
 }
 .tl-item img {
   width: 100%;

@@ -283,7 +283,7 @@ export function createStage(R) {
   }
   function buildTimeline() {
     const tl = R.timeline; const i = Math.min(tl.selected || 0, tl.items.length - 1); const it = tl.items[i];
-    const go = (d) => { const n = (i + d + tl.items.length) % tl.items.length; tl.selected = n; if (R.isMod() && tl.slideshow) R.send('screen-timeline-select', { index: n }); render(true); };
+    const go = (d) => { const n = (i + d + tl.items.length) % tl.items.length; tl.selected = n; if (R.isMod() && tl.slideshow) R.send('screen-timeline-select', { index: n }); render(true); R.panel.refresh('tools'); };
     const controls = h('div', { class: 'present-head-actions' },
       (!tl.slideshow || R.isMod()) ? h('button', { class: 'icon-btn glass', type: 'button', 'aria-label': 'Previous snapshot', 'data-tip': 'Previous snapshot', onclick: () => go(-1), html: icon('chevronLeft') }) : null,
       (!tl.slideshow || R.isMod()) ? h('button', { class: 'icon-btn glass', type: 'button', 'aria-label': 'Next snapshot', 'data-tip': 'Next snapshot', onclick: () => go(1), html: icon('chevronRight') }) : null,

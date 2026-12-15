@@ -482,7 +482,12 @@ export function createPanel(R) {
   function paintQaList(box) {
     box.replaceChildren();
     const order = { live: 0, open: 1, answered: 2, dismissed: 3 };
-    const qs = [...R.data.questions].filter((q) => q.status !== 'dismissed' || R.isMod()).sort((a, b) => (order[a.status] - order[b.status]) || ((b.priority ? 1 : 0) - (a.priority ? 1 : 0)) || (b.upvotes - a.upvotes));
+    const qs = [...R.data.questions].filter((q) => q.status !== 'dismissed' || R.isMod()).sort((a, b) =>
+      ((Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+      || (order[a.status] - order[b.status])
+      || ((b.priority ? 1 : 0) - (a.priority ? 1 : 0))
+      || ((b.upvotes || 0) - (a.upvotes || 0))
+    );
     if (!qs.length) box.append(h('div', { class: 'empty sm' }, I('question', 28), h('p', null, 'No questions yet - be the first.')));
     qs.forEach((q) => {
       const answers = (q.hostAnswers || []);
