@@ -135,6 +135,9 @@ export function createStage(R) {
 
   // ---------- presentation area ----------
   function presentation() {
+    // An explicitly opened snapshot should take focus on the main stage, even
+    // while someone is sharing a screen, slides, or another presentation.
+    if (R.timelineView && R.timeline.items.length) return ['timeline'];
     if (R.stageView === 'team-board') return ['team-board'];
     if (R.stageView && R.stageView.startsWith('pboard:')) return [R.stageView];
     if (R.stageView === 'my-board') return ['my-board'];
@@ -281,11 +284,13 @@ export function createStage(R) {
   function buildTimeline() {
     const tl = R.timeline; const i = Math.min(tl.selected || 0, tl.items.length - 1); const it = tl.items[i];
     const go = (d) => { const n = (i + d + tl.items.length) % tl.items.length; tl.selected = n; if (R.isMod() && tl.slideshow) R.send('screen-timeline-select', { index: n }); render(true); };
-    present.append(h('div', { class: 'present-head' }, I('timeline'), h('b', { class: 'grow' }, `Slide ${i + 1} of ${tl.items.length}`), tl.slideshow ? h('span', { class: 'pill live' }, 'Slideshow') : null,
-      closeBtn('Close snapshot', () => { R.timelineView = false; R.timelineDismissed = !!tl.slideshow; render(true); }),
-      R.isMod() && tl.slideshow ? closeBtn('End slideshow', () => R.send('screen-timeline-slideshow', { on: false })) : null),
-    h('div', { class: 'present-body' }, h('img', { src: it.dataUrl, alt: it.title || 'Slide', class: 'present-img' })),
-    (!tl.slideshow || R.isMod()) ? h('div', { class: 'present-tools' }, h('button', { class: 'icon-btn glass', onclick: () => go(-1), html: icon('chevronLeft') }), h('button', { class: 'icon-btn glass', onclick: () => go(1), html: icon('chevronRight') })) : null);
+    const controls = h('div', { class: 'present-head-actions' },
+      (!tl.slideshow || R.isMod()) ? h('button', { class: 'icon-btn glass', type: 'button', 'aria-label': 'Previous snapshot', 'data-tip': 'Previous snapshot', onclick: () => go(-1), html: icon('chevronLeft') }) : null,
+      (!tl.slideshow || R.isMod()) ? h('button', { class: 'icon-btn glass', type: 'button', 'aria-label': 'Next snapshot', 'data-tip': 'Next snapshot', onclick: () => go(1), html: icon('chevronRight') }) : null,
+      R.isMod() && tl.slideshow ? closeBtn('End slideshow', () => R.send('screen-timeline-slideshow', { on: false })) : null,
+      closeBtn('Close snapshot', () => { R.timelineView = false; R.timelineDismissed = !!tl.slideshow; render(true); }));
+    present.append(h('div', { class: 'present-head' }, I('timeline'), h('b', { class: 'grow ellipsis' }, `Slide ${i + 1} of ${tl.items.length}`), tl.slideshow ? h('span', { class: 'pill live' }, 'Slideshow') : null, controls),
+      h('div', { class: 'present-body' }, h('img', { src: it.dataUrl, alt: it.title || 'Slide', class: 'present-img' })));
   }
   // Verses + a selection bar (share to meeting chat / feed, copy).
   const pcache = new Map();

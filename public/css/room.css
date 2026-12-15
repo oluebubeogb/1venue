@@ -1040,6 +1040,13 @@ body.in-room .cmdbar {
   color: var(--g);
   display: flex;
 }
+.present-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+}
+.present-head-actions .present-close { margin-left: 0; }
 .present-body,
 .present-frame {
   flex: 1;
