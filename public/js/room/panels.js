@@ -117,10 +117,10 @@ export function createPanel(R) {
       current.failed = true;
       current.error = 'No confirmation from the server. Check your connection and retry.';
       refreshComments();
-    }, 12000));
+    }, 22000));
     refreshComments();
     api(`/api/rooms/${encodeURIComponent(R.code)}/comments`, {
-      method: 'POST', headers: R.headers(), body: { body, parentId, clientId }, timeoutMs: 10000,
+      method: 'POST', headers: R.headers(), body: { body, parentId, clientId }, timeoutMs: 20000,
     }).then((result) => {
       if (!result?.comment) throw new Error('The server did not confirm the saved comment.');
       resolveComment(clientId, result.comment);

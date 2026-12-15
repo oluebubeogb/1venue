@@ -28,7 +28,7 @@ const commentsPlugin = {
       let moderation = null;
       const ai = require('../venue/ai');
       if (ai.status().enabled && meeting.settings && meeting.settings.aiModeration !== false) {
-        moderation = await ai.moderate(msg.body).catch(() => null);
+        moderation = await require('./moderation').moderateComment(ai, msg.body);
         if (moderation && !moderation.allowed) return commentError(ctx, pid, msg.clientId, `Comment held: ${moderation.reason || 'community guidelines'}`);
       }
       try {

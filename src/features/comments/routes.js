@@ -44,7 +44,7 @@ module.exports = function routes(route, kit) {
       : { type: 'room', key: `${rp.code}:${rp.meeting.historyId || 0}` };
     let moderation = null;
     if (ai().status().enabled && rp.meeting.settings?.aiModeration !== false) {
-      moderation = await ai().moderate(b.body).catch(() => null);
+      moderation = await require('./moderation').moderateComment(ai(), b.body);
       if (moderation && !moderation.allowed) throw httpError(422, `Comment held: ${moderation.reason || 'community guidelines'}`);
     }
     const { submitComment } = require('./submission');
