@@ -83,6 +83,7 @@ export function createPanel(R) {
   const seg = (items, cur, onPick) => h('div', { class: 'seg block' }, items.map(([v, l, n]) => h('button', { class: v === cur ? 'on' : '', 'data-value': v, type: 'button', onclick: () => onPick(v) }, l, n != null ? h('em', { class: 'badge', 'data-badge': v, hidden: !n }, n > 99 ? '99+' : n) : null)));
   let chatDom = { key: '', wrap: null, list: null, newBtn: null };
   let qaListEl = null;
+  let commentsListEl = null;
   function refreshQa() {
     badges();
     if (!qaListEl || !body.contains(qaListEl)) return;
@@ -90,6 +91,28 @@ export function createPanel(R) {
     const openQs = R.data.questions.filter((q) => q.status === 'open' || q.status === 'live').length;
     const badge = body.querySelector('.engage-view .seg [data-value="qa"] .badge');
     if (badge) { badge.hidden = !openQs; badge.textContent = openQs > 99 ? '99+' : openQs; }
+  }
+  function refreshComments() {
+    badges();
+    if (!commentsListEl || !body.contains(commentsListEl)) return;
+    paintCommentsList(commentsListEl);
+    const badge = body.querySelector('.engage-view .seg [data-value="comments"] .badge');
+    if (badge) { badge.hidden = !R.unread.comments; badge.textContent = R.unread.comments > 99 ? '99+' : R.unread.comments; }
+  }
+  function postComment(body, parentId = null, replaceId = null) {
+    const clientId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const pending = {
+      id: `pending:${clientId}`, clientId, parentId: parentId || null,
+      authorName: R.me.name, body, status: 'pending', pending: true,
+      likeCount: 0, replyCount: 0, createdAt: new Date().toISOString(),
+    };
+    if (replaceId) {
+      const index = R.data.comments.findIndex((c) => c.id === replaceId);
+      if (index >= 0) R.data.comments.splice(index, 1, pending);
+      else R.data.comments.push(pending);
+    } else R.data.comments.push(pending);
+    refreshComments();
+    R.send('comment-add', { body, parentId, clientId });
   }
 
   /* ------------------------------------------------------------ CHAT */
@@ -470,26 +493,41 @@ export function createPanel(R) {
   }
   function commentsView() {
     const box = h('div', { class: 'stack' });
-    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Share a thought with the community…', maxlength: 1000 });
-    box.append(h('div', { class: 'compose-card' }, ta, h('div', { class: 'row' }, btn('send', 'Post', () => { if (ta.value.trim()) { R.send('comment-add', { body: ta.value.trim() }); ta.value = ''; } }, { cls: 'sm primary', group: 'social' }))));
+    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Share a thought with the community…', maxlength: 1000, oninput: (e) => { R.commentDraft = e.target.value; } });
+    ta.value = R.commentDraft || '';
+    box.append(h('div', { class: 'compose-card' }, ta, h('div', { class: 'row' }, btn('send', 'Post', () => {
+      const text = ta.value.trim();
+      if (text) { postComment(text); ta.value = ''; R.commentDraft = ''; }
+    }, { cls: 'sm primary', group: 'social' }))));
+    commentsListEl = h('div', { class: 'stack comments-list' });
+    paintCommentsList(commentsListEl);
+    box.append(commentsListEl);
+    return box;
+  }
+  function paintCommentsList(box) {
+    box.replaceChildren();
     const top = R.data.comments.filter((c) => !c.parentId);
     if (!top.length) box.append(h('div', { class: 'empty sm' }, I('heart', 28), h('p', null, 'The conversation starts with you.')));
     top.slice().reverse().forEach((c) => box.append(commentEl(c)));
-    return box;
   }
   function commentEl(c) {
     const replies = R.data.comments.filter((x) => x.parentId === c.id);
     const replyBox = h('div', { class: 'reply-box', hidden: !R.replyOpen.has(c.id) });
     if (R.replyOpen.has(c.id)) {
-      const inp = h('input', { class: 'input sm', placeholder: `Reply to ${c.authorName}…`, onkeydown: (e) => { if (e.key === 'Enter' && inp.value.trim()) { R.send('comment-add', { body: inp.value.trim(), parentId: c.id }); inp.value = ''; } } });
+      R.commentReplyDrafts ||= {};
+      const inp = h('input', { class: 'input sm', placeholder: `Reply to ${c.authorName}…`, oninput: (e) => { R.commentReplyDrafts[c.id] = e.target.value; }, onkeydown: (e) => {
+        if (e.key === 'Enter' && inp.value.trim()) { e.preventDefault(); postComment(inp.value.trim(), c.id); inp.value = ''; R.commentReplyDrafts[c.id] = ''; }
+      } });
+      inp.value = R.commentReplyDrafts[c.id] || '';
       replyBox.append(...replies.map((r) => commentEl(r)), inp);
     }
-    return h('div', { class: `comment${c.parentId ? ' reply' : ''}` }, avatar(c.authorName, c.avatarUrl, 'sm'),
+    return h('div', { class: `comment${c.parentId ? ' reply' : ''}${c.pending ? ' pending' : ''}${c.failed ? ' failed' : ''}` }, avatar(c.authorName, c.avatarUrl, 'sm'),
       h('div', { class: 'grow' }, h('div', { class: 'row gap-xs tiny' }, h('b', null, c.authorName), h('span', { class: 'muted' }, timeAgo(c.createdAt))), h('p', { html: linkify(c.body) }),
         h('div', { class: 'row gap-s acts' },
-          h('button', { class: `act${c.liked ? ' liked' : ''}`, type: 'button', onclick: () => R.send('comment-like', { id: c.id }), html: icon('heart', { size: 15 }) + `<span>${c.likeCount || 0}</span>` }),
-          !c.parentId ? h('button', { class: 'act', type: 'button', onclick: () => { if (R.replyOpen.has(c.id)) R.replyOpen.delete(c.id); else { R.replyOpen.add(c.id); R.send('comment-replies', { id: c.id }); } render(); }, html: icon('reply', { size: 15 }) + `<span>${Math.max(c.replyCount || 0, replies.length) || ''} Reply</span>` }) : null,
-          R.isMod() ? h('button', { class: 'act', type: 'button', 'data-tip': 'Hide comment', onclick: () => R.send('comment-hide', { id: c.id }), html: icon('eyeOff', { size: 15 }) }) : null),
+          c.pending ? h('span', { class: 'tiny muted', title: c.error || '' }, c.failed ? (c.error || 'Not sent') : 'Sending…') : h('button', { class: `act${c.liked ? ' liked' : ''}`, type: 'button', onclick: () => R.send('comment-like', { id: c.id }), html: icon('heart', { size: 15 }) + `<span>${c.likeCount || 0}</span>` }),
+          !c.pending && !c.parentId ? h('button', { class: 'act', type: 'button', onclick: () => { if (R.replyOpen.has(c.id)) R.replyOpen.delete(c.id); else { R.replyOpen.add(c.id); R.send('comment-replies', { id: c.id }); } render(); }, html: icon('reply', { size: 15 }) + `<span>${Math.max(c.replyCount || 0, replies.length) || ''} Reply</span>` }) : null,
+          c.failed ? h('button', { class: 'act', type: 'button', onclick: () => postComment(c.body, c.parentId, c.id) }, 'Retry') : null,
+          !c.pending && R.isMod() ? h('button', { class: 'act', type: 'button', 'data-tip': 'Hide comment', onclick: () => R.send('comment-hide', { id: c.id }), html: icon('eyeOff', { size: 15 }) }) : null),
         replyBox));
   }
 
@@ -567,7 +605,7 @@ export function createPanel(R) {
     return true;
   }
 
-  return { el, open, close, toggle, isOpen, refresh, refreshQa, render, appendCaption, appendChat, get tab() { return tab; }, sub };
+  return { el, open, close, toggle, isOpen, refresh, refreshQa, refreshComments, render, appendCaption, appendChat, get tab() { return tab; }, sub };
 }
 
 export async function compressImage(file, max = 1280, q = 0.8) {
