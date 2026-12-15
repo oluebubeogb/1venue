@@ -16,10 +16,9 @@ onMessage('comments', (R, m) => {
 });
 onMessage('comment-new', (R, m) => {
   const incoming = m.comment;
-  const pending = incoming.clientId && R.data.comments.find((c) => c.clientId === incoming.clientId && c.pending);
+  const pending = incoming.clientId && R.data.comments.find((c) => c.clientId === incoming.clientId);
   if (pending) {
-    const index = R.data.comments.indexOf(pending);
-    R.data.comments.splice(index, 1, { ...incoming, mine: true, pending: false, failed: false });
+    R.panel.resolveComment(incoming.clientId, incoming);
   } else if (!R.data.comments.some((c) => String(c.id) === String(incoming.id))) {
     R.data.comments.push({ ...incoming, mine: false, pending: false });
   }
@@ -27,10 +26,13 @@ onMessage('comment-new', (R, m) => {
   if (!viewingComments) R.unread.comments++;
   return refresh(R);
 });
+onMessage('comment-saved', (R, m) => {
+  R.panel.resolveComment(m.clientId, m.comment);
+  return false;
+});
 onMessage('comment-error', (R, m) => {
-  const c = R.data.comments.find((x) => x.clientId === m.clientId && x.pending);
-  if (c) { c.failed = true; c.error = m.error || 'Could not post this comment.'; }
-  return refresh(R);
+  R.panel.failComment(m.clientId, m.error);
+  return false;
 });
 onMessage('comment-liked', (R, m) => { const c = R.data.comments.find((x) => x.id === m.id); if (c) c.liked = m.liked; return refresh(R); });
 onMessage('comment-likes', (R, m) => { const c = R.data.comments.find((x) => x.id === m.id); if (c) c.likeCount = m.likeCount; return refresh(R); });

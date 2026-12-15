@@ -84,6 +84,7 @@ export function createPanel(R) {
   let chatDom = { key: '', wrap: null, list: null, newBtn: null };
   let qaListEl = null;
   let commentsListEl = null;
+  const commentAckTimers = new Map();
   function refreshQa() {
     badges();
     if (!qaListEl || !body.contains(qaListEl)) return;
@@ -99,20 +100,41 @@ export function createPanel(R) {
     const badge = body.querySelector('.engage-view .seg [data-value="comments"] .badge');
     if (badge) { badge.hidden = !R.unread.comments; badge.textContent = R.unread.comments > 99 ? '99+' : R.unread.comments; }
   }
-  function postComment(body, parentId = null, replaceId = null) {
-    const clientId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const pending = {
+  function postComment(body, parentId = null, retry = null) {
+    const clientId = retry?.clientId || globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const pending = retry || {
       id: `pending:${clientId}`, clientId, parentId: parentId || null,
       authorName: R.me.name, body, status: 'pending', pending: true,
       likeCount: 0, replyCount: 0, createdAt: new Date().toISOString(),
     };
-    if (replaceId) {
-      const index = R.data.comments.findIndex((c) => c.id === replaceId);
-      if (index >= 0) R.data.comments.splice(index, 1, pending);
-      else R.data.comments.push(pending);
-    } else R.data.comments.push(pending);
+    Object.assign(pending, { pending: true, failed: false, error: '', body, parentId: parentId || null });
+    if (!R.data.comments.includes(pending)) R.data.comments.push(pending);
+    clearTimeout(commentAckTimers.get(clientId));
+    commentAckTimers.set(clientId, setTimeout(() => {
+      const current = R.data.comments.find((c) => c.clientId === clientId && c.pending);
+      if (!current) return;
+      current.pending = false;
+      current.failed = true;
+      current.error = 'No confirmation from the server. Check your connection and retry.';
+      refreshComments();
+    }, 12000));
     refreshComments();
     R.send('comment-add', { body, parentId, clientId });
+  }
+  function resolveComment(clientId, comment) {
+    clearTimeout(commentAckTimers.get(clientId));
+    commentAckTimers.delete(clientId);
+    const index = R.data.comments.findIndex((c) => c.clientId === clientId);
+    if (index >= 0) R.data.comments.splice(index, 1, { ...comment, clientId, mine: true, pending: false, failed: false });
+    else if (!R.data.comments.some((c) => String(c.id) === String(comment.id))) R.data.comments.push({ ...comment, clientId, mine: true, pending: false });
+    refreshComments();
+  }
+  function failComment(clientId, error) {
+    clearTimeout(commentAckTimers.get(clientId));
+    commentAckTimers.delete(clientId);
+    const current = R.data.comments.find((c) => c.clientId === clientId && c.pending);
+    if (current) { current.pending = false; current.failed = true; current.error = error || 'Could not post this comment.'; }
+    refreshComments();
   }
 
   /* ------------------------------------------------------------ CHAT */
@@ -524,9 +546,9 @@ export function createPanel(R) {
     return h('div', { class: `comment${c.parentId ? ' reply' : ''}${c.pending ? ' pending' : ''}${c.failed ? ' failed' : ''}` }, avatar(c.authorName, c.avatarUrl, 'sm'),
       h('div', { class: 'grow' }, h('div', { class: 'row gap-xs tiny' }, h('b', null, c.authorName), h('span', { class: 'muted' }, timeAgo(c.createdAt))), h('p', { html: linkify(c.body) }),
         h('div', { class: 'row gap-s acts' },
-          c.pending ? h('span', { class: 'tiny muted', title: c.error || '' }, c.failed ? (c.error || 'Not sent') : 'Sending…') : h('button', { class: `act${c.liked ? ' liked' : ''}`, type: 'button', onclick: () => R.send('comment-like', { id: c.id }), html: icon('heart', { size: 15 }) + `<span>${c.likeCount || 0}</span>` }),
+          c.pending ? h('span', { class: 'tiny muted', title: c.error || '' }, 'Sending…') : c.failed ? h('span', { class: 'tiny muted', title: c.error || '' }, c.error || 'Not sent') : h('button', { class: `act${c.liked ? ' liked' : ''}`, type: 'button', onclick: () => R.send('comment-like', { id: c.id }), html: icon('heart', { size: 15 }) + `<span>${c.likeCount || 0}</span>` }),
           !c.pending && !c.parentId ? h('button', { class: 'act', type: 'button', onclick: () => { if (R.replyOpen.has(c.id)) R.replyOpen.delete(c.id); else { R.replyOpen.add(c.id); R.send('comment-replies', { id: c.id }); } render(); }, html: icon('reply', { size: 15 }) + `<span>${Math.max(c.replyCount || 0, replies.length) || ''} Reply</span>` }) : null,
-          c.failed ? h('button', { class: 'act', type: 'button', onclick: () => postComment(c.body, c.parentId, c.id) }, 'Retry') : null,
+          c.failed ? h('button', { class: 'act', type: 'button', onclick: () => postComment(c.body, c.parentId, c) }, 'Retry') : null,
           !c.pending && R.isMod() ? h('button', { class: 'act', type: 'button', 'data-tip': 'Hide comment', onclick: () => R.send('comment-hide', { id: c.id }), html: icon('eyeOff', { size: 15 }) }) : null),
         replyBox));
   }
@@ -605,7 +627,7 @@ export function createPanel(R) {
     return true;
   }
 
-  return { el, open, close, toggle, isOpen, refresh, refreshQa, refreshComments, render, appendCaption, appendChat, get tab() { return tab; }, sub };
+  return { el, open, close, toggle, isOpen, refresh, refreshQa, refreshComments, resolveComment, failComment, render, appendCaption, appendChat, get tab() { return tab; }, sub };
 }
 
 export async function compressImage(file, max = 1280, q = 0.8) {
