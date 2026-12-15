@@ -119,7 +119,12 @@ export function createPanel(R) {
       refreshComments();
     }, 12000));
     refreshComments();
-    R.send('comment-add', { body, parentId, clientId });
+    api(`/api/rooms/${encodeURIComponent(R.code)}/comments`, {
+      method: 'POST', headers: R.headers(), body: { body, parentId, clientId }, timeoutMs: 10000,
+    }).then((result) => {
+      if (!result?.comment) throw new Error('The server did not confirm the saved comment.');
+      resolveComment(clientId, result.comment);
+    }).catch((error) => failComment(clientId, error.message));
   }
   function resolveComment(clientId, comment) {
     clearTimeout(commentAckTimers.get(clientId));

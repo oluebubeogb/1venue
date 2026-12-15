@@ -561,6 +561,14 @@ Object.assign(Room.prototype, {
     this.recorder = new LocalRecorder(this.media); this.recorder.onChange = () => { this.paintHead(); refreshBar(); this.panel.refresh(); };
     this.tools = buildTools(this);
     this.panel = createPanel(this);
+    api(`/api/rooms/${encodeURIComponent(this.code)}/comments`, { headers: this.headers() })
+      .then((result) => {
+        const rows = result.comments || [];
+        const ids = new Set(rows.map((c) => String(c.id)));
+        this.data.comments = [...rows, ...this.data.comments.filter((c) => c.pending || c.failed || !ids.has(String(c.id)))];
+        this.panel.refreshComments();
+      })
+      .catch(() => {});
     this.stageR = createStage(this);
     if (!this._projectPresentBound) {
       this._projectPresentBound = true;
