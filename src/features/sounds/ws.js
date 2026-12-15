@@ -1,6 +1,6 @@
 // Room sound effects (applause, drum roll…). The sound itself is synthesized on each
 // client, so only a tiny id goes over the wire. Rate-limited per person and per room;
-// the host can switch room sounds off for everyone (security.sounds).
+// the host can switch room sounds off for speakers (security.sounds); moderators can always play.
 const SOUND_IDS = new Set(['applause', 'drumroll', 'suspense', 'laugh', 'cheers', 'ding', 'boo', 'crickets', 'tada']);
 const last = new Map();
 const PER_PERSON_MS = Math.max(0, Number(process.env.SOUND_COOLDOWN_SEC || 8)) * 1000;
@@ -27,7 +27,7 @@ module.exports = {
       const err = (error) => ctx.sendToParticipant(participantId, { type: 'sound-denied', error });
       const st = stage.ensure(meeting);
       if (!mod && st.enabled && !st.speakers.has(participantId)) return err('Room sounds are for hosts and speakers');
-      if (meeting.settings && meeting.settings.sounds === false) return err('The host has turned off sounds');
+      if (!mod && meeting.settings && meeting.settings.sounds === false) return err('The host has turned off sounds');
       if (!mod && tooSoon('p' + participantId, PER_PERSON_MS)) return err('Easy - one sound every few seconds');
       if (tooSoon('r' + meetingCode, mod ? 800 : PER_ROOM_MS)) return err('Another sound just played');
       ctx.broadcast(meetingCode, { type: 'sound', id, participantId, name: p.name, at: Date.now() });

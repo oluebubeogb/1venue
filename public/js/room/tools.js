@@ -605,13 +605,13 @@ export function buildTools(R) {
     },
     sounds() {
       const box = h('div', { class: 'stack' });
-      const off = R.security.sounds === false;
+      const off = R.security.sounds === false && !R.isMod();
       const canPlay = R.isMod() || !R.stage.enabled || R.isSpeaker(R.me.id);
       add(box, canPlay ? h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
         h('button', { class: 'sound-play', type: 'button', disabled: off, 'aria-label': `Play ${sd.label} for everyone`, onclick: () => R.playRoomSound(sd.id) }, h('span', { class: 'em' }, sd.emoji), h('b', null, sd.label)),
         h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Preview just for me', 'aria-label': `Preview ${sd.label}`, onclick: () => playSound(sd.id, { force: true }), html: icon('headphones', { size: 14 }) })))) : note('Room sounds are available to hosts and speakers.'),
         row(soundsMuted() ? 'volumeX' : 'volume', 'Mute sounds for me', 'Others still hear them', sw(soundsMuted(), (v) => { setSoundsMuted(v); R.panel.render(); })),
-        R.isMod() ? row('shield', 'Allow room sounds', 'Hosts and speakers can play sounds when enabled', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
+        R.isMod() ? row('shield', 'Allow speakers to play sounds', 'Hosts can always use sounds', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
         note(off ? 'The host has turned sounds off for this room.' : 'Plays for everyone in the room. One sound every few seconds per person. Tip: type “applause” or “sounds” in the command bar or chat.'));
       return box;
     },
@@ -703,7 +703,7 @@ export function buildTools(R) {
         row('chat', 'Send chat messages', null, sw(s.chat !== false, set('chat'))),
         row('smile', 'Send reactions', null, sw(s.reactions !== false, set('reactions'))),
         row('hand', 'Raise hand', null, sw(s.raiseHand !== false, set('raiseHand'))),
-        row('music', 'Play sounds', 'Applause, drum roll… (rate-limited)', sw(s.sounds !== false, set('sounds'))),
+        row('music', 'Allow speakers to play sounds', 'Hosts can always use sounds', sw(s.sounds !== false, set('sounds'))),
         row('layout', 'Force audience view', 'Everyone follows the host’s grid / speaker / screenshare view', sw(!!s.forceLayout, (v) => { set('forceLayout')(v); if (v) R.send('force-layout', { layout: R.layout }); })),
         row('userPlus', 'Invite others', null, sw(s.participantsCanInvite !== false, set('participantsCanInvite'))),
         row('users', 'Max participants', 'Cap the room size', max),
