@@ -153,10 +153,19 @@ async function tick(now=Date.now()) {
     for(let row of rows) {
       try {
         if(row.history_ended_at) {
+          const local=store.getMeeting(row.code);
+          if(data.RESTARTISH.has(row.end_reason)&&local&&String(local.billingId)===String(row.id)){
+            // Manual stops write the session and history separately. If a stop
+            // raced recovery, preserve the room and clear the late history update.
+            await data.ensureLive(local,{ownerId,now,force:true});
+            continue;
+          }
           // Persisted end wins over any in-memory copy or owner: close billing at the end time.
           const closed=await data.closeEnded(row.id,{now});
-          const local=store.getMeeting(row.code);
-          if(local&&String(local.billingId)===String(row.id))await require('../../rooms/lifecycle').endMeeting(row.code,closed?.end_reason||'history-ended',{trigger:'billing-tick:history-ended'});
+          // The row may have been fetched as active just before an operator marks it
+          // manual-stop. A manual stop can race its history update; keep that live
+          // room recoverable and let check()/cleanupTick reopen its billing row.
+          if(local&&String(local.billingId)===String(row.id)&&closed?.state!=='active'&&!data.RESTARTISH.has(closed?.end_reason))await require('../../rooms/lifecycle').endMeeting(row.code,closed?.end_reason||'history-ended',{trigger:'billing-tick:history-ended'});
           continue;
         }
         if(Number(row.deferred||0))continue; // paid-entry usage meters bill this meeting instead
@@ -176,7 +185,7 @@ async function tick(now=Date.now()) {
           if(meeting._present) await data.markPresent(row.id,now);
           row=await data.settle(row.id,{now,ownerId,force:true,publishers:counts.publishers,viewers:counts.viewers});
         }
-        if(row.state!=='active')await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason,{trigger:'billing-tick',userId:row.user_id,chargedUnits:row.charged_units});
+        if(row.state!=='active'&&!data.RESTARTISH.has(row.end_reason))await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason,{trigger:'billing-tick',userId:row.user_id,chargedUnits:row.charged_units});
         else warnLowCredit(meeting,row,balanceUnits,counts,now);
       } catch(e) {console.warn('[billing] reconcile',row.id,e.message);}
     }

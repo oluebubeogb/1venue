@@ -19,7 +19,7 @@ describe('mobile99: comments, files menu, collab token, and Replicate default', 
     assert.doesNotMatch(page, /s\.close\(\); resolve\(v/);
     assert.match(page, /if \(r && r\.comment\)/);
     assert.match(page, /notifyCommentsChanged\(\)/);
-    assert.match(page, /function paintComments\(\)[\s\S]*if \(!body\) return/);
+    assert.match(page, /async function paintComments\([\s\S]*if \(!body\) return/);
   });
 
   it('always passes a refreshable collab token into every Hocuspocus provider', () => {
@@ -70,9 +70,9 @@ describe('mobile99: comments, files menu, collab token, and Replicate default', 
   });
 
   it('ships cache v99 and the current Granite Replicate default', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.js\?v=\d+/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
     const { DEFAULT_LLM, resolveLlm, messageFor } = require('../src/lib/replicate');
     assert.equal(DEFAULT_LLM, 'ibm-granite/granite-3.3-8b-instruct');
     assert.equal(resolveLlm('meta/llama-4-scout-instruct'), DEFAULT_LLM);

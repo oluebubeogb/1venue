@@ -303,6 +303,10 @@ test('reconcile script: dry-run reports billed-after-end, still-billing and unbi
   const r1 = await row(env, code1);
   const r2 = await row(env, code2);
   const t = Date.now() - 3600000;
+  // The meetings above can have real usage checkpoints from their startup. This
+  // fixture replaces that history with synthetic timestamps, so remove those
+  // checkpoints first or the reconcile calculation will correctly include them.
+  await sql(env, "DELETE FROM credit_ledger WHERE kind='usage' AND billing_session_id IN ($1,$2)", [r1.id, r2.id]);
   // Session 1: ended at t+10min, but billed through t+20min and still active (the bug).
   await sql(env, "UPDATE credit_billing_sessions SET state='active', started_ms=$1, free_until_ms=$1, accounted_ms=$2, charged_units=1200000 WHERE id=$3", [t, t + 1200000, r1.id]);
   await sql(env, 'UPDATE meeting_history SET ended_at=$1 WHERE id=$2', [new Date(t + 600000).toISOString(), r1.history_id]);

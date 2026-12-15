@@ -47,12 +47,18 @@ async function takeIfIdle(c, row, ownerId, now, { force=false }={}) {
  * grace back, so an old leftover can't produce a surprise retro charge (the reconcile script reports those).
  */
 async function reopenRow(c, row, ownerId, now) {
+  // If an operator wrote the ended history before we recovered the row, clear
+  // both pieces of stop state in the same transaction. If history is updated
+  // after this transaction, retain the restart marker so ensureLive() can spot
+  // and undo that late half of the manual stop.
+  const historyEnded = row.history_id ? await historyEndedMs(c, row.history_id) : null;
   const updated = (await c.query(
     `UPDATE credit_billing_sessions
-        SET state='active', owner_id=$2, end_reason=NULL, ended_ms=NULL, cleanup_until_ms=NULL, last_cleanup_ms=NULL,
+        SET state='active', owner_id=$2, ended_ms=NULL, cleanup_until_ms=NULL, last_cleanup_ms=NULL,
+            end_reason=CASE WHEN $5 IS NOT NULL THEN NULL ELSE end_reason END,
             accounted_ms=GREATEST(accounted_ms, $3), last_seen_ms=GREATEST(COALESCE(last_seen_ms,0), $4)
       WHERE id=$1 RETURNING *`,
-    [row.id, ownerId, Math.floor(now - presenceGraceMs()), Math.floor(now)]
+    [row.id, ownerId, Math.floor(now - presenceGraceMs()), Math.floor(now), historyEnded != null ? 1 : null]
   )).rows[0];
   if (row.history_id) await c.query('UPDATE meeting_history SET ended_at=NULL WHERE id=$1', [row.history_id]);
   return updated;
@@ -252,6 +258,10 @@ async function closeEnded(id,{now=Date.now(),endedMs=null,reason='history-ended'
     const row=(await c.query('SELECT * FROM credit_billing_sessions WHERE id=$1 FOR UPDATE',[id])).rows[0];
     if(!row||row.state!=='active')return shape(row);
     const ended=endedMs==null?await historyEndedMs(c,row.history_id):endedMs;
+    // A close tick may have read ended_at just before a local recovery reopened
+    // the meeting. Recheck while holding the billing-row lock: no ended timestamp
+    // means recovery won the race, so this stale close must be a no-op.
+    if(ended==null)return shape(row);
     const at=Math.max(Number(row.accounted_ms),Math.min(Math.floor(now),ended==null?Math.floor(now):ended));
     return settleLocked(c,row,at,reason);
   });
@@ -270,6 +280,18 @@ async function ensureLive(meeting,{ownerId,now=Date.now(),force=false}={}) {
     let row=(await c.query('SELECT * FROM credit_billing_sessions WHERE id=$1 FOR UPDATE',[id])).rows[0];
     if(!row)return null;
     if(row.state==='active'){
+      // Keep the manual-stop marker across reopening until its paired history
+      // update has landed. Operators may update the session and history in
+      // separate statements, so clearing the marker too early lets stale
+      // ended_at data close a live room again.
+      if(RESTARTISH.has(row.end_reason)){
+        const ended=await historyEndedMs(c,row.history_id);
+        if(ended!=null){
+          if(row.history_id)await c.query('UPDATE meeting_history SET ended_at=NULL WHERE id=$1',[row.history_id]);
+          row=(await c.query('UPDATE credit_billing_sessions SET end_reason=NULL WHERE id=$1 RETURNING *',[id])).rows[0];
+        }
+        return shape(await takeIfIdle(c,row,ownerId,now,{force}));
+      }
       // Ended by a host/admin on another process but billing still open: close it, never resurrect.
       const ended=await historyEndedMs(c,row.history_id);
       if(ended!=null)return settleLocked(c,row,Math.max(Number(row.accounted_ms),Math.min(Math.floor(now),ended)),'history-ended');

@@ -2,7 +2,7 @@
 // End-to-end smoke test of the assembled app: boots server.js and walks one request through
 // each layer (health, readiness, feature JSON routes, feature raw handlers, core routes,
 // generated feature assets, static shell). Needs DATABASE_URL (or TEST_BASE_URL).
-const { fundTestWallet } = require('./helpers/server');
+const { fundTestWallet, freePort } = require('./helpers/server');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
@@ -14,9 +14,9 @@ const skip = !base && !process.env.DATABASE_URL && process.env.DB_DRIVER !== 'sq
 
 test.before(async () => {
   if (skip || base) return;
-  const port = 4010 + Math.floor(Math.random() * 40);
+  const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), AI_MOCK: 'true', JWT_SECRET: process.env.JWT_SECRET || 'test-secret', PUBLIC_URL: base }, stdio: 'ignore' });
+  child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, NODE_ENV: 'test', PORT: String(port), AI_MOCK: 'true', JWT_SECRET: process.env.JWT_SECRET || 'test-secret', PUBLIC_URL: base }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/health')).ok) return; } catch {} await new Promise((r) => setTimeout(r, 250)); }
   throw new Error('server did not start');
 });

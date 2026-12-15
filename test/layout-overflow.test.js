@@ -24,7 +24,9 @@ const puppeteer = loadPuppeteer();
 
 test('all routed pages fit across responsive breakpoints at default and largest text size', {
   skip: skipDb || (!hasChrome ? 'google-chrome missing' : false) || (!puppeteer ? 'puppeteer-core missing' : false),
-  timeout: 240000,
+  // This full route × viewport sweep can take several minutes when Node's test
+  // runner executes the other server-heavy integration files at the same time.
+  timeout: 360000,
 }, async () => {
   const s = await boot({
     RATE_LIMIT_PER_MIN: '10000',
@@ -80,10 +82,17 @@ test('all routed pages fit across responsive breakpoints at default and largest 
         await page.evaluate((value) => document.documentElement.style.setProperty('--font-scale', String(value)), scale);
         for (const width of widths) {
           await page.setViewport({ width, height: 900, deviceScaleFactor: 1 });
+          // Let Chromium apply the new viewport and finish one style/layout pass
+          // before reading scrollWidth. Without this, the previous viewport's
+          // wider layout can be reported for a frame after a resize.
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
           // The contact details drawer on a message thread slides in from the right.
           // Measure its fields after the entrance animation, not mid-transition.
           if (route === '/messages/1' && width <= 820) {
-            await new Promise((resolve) => setTimeout(resolve, 240));
+            await page.evaluate(async () => {
+              const panel = document.querySelector('.msg-pane-side');
+              if (panel) await Promise.all(panel.getAnimations().map((animation) => animation.finished.catch(() => {})));
+            });
           }
           const m = await page.evaluate(() => {
             const clippedFields = [...document.querySelectorAll('input, textarea, select')].filter((el) => {

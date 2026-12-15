@@ -32,7 +32,7 @@ function welcomeCredits() {
 }
 
 function freeMinutes() {
-  return envInt('BILLING_FREE_MINUTES', 20, 0, 24 * 60);
+  return envInt('BILLING_FREE_MINUTES', 15, 0, 24 * 60);
 }
 
 function freeUntilMs(from = Date.now()) {

@@ -331,8 +331,12 @@ module.exports = {
         'participantsCanInvite', 'guestsCanInvite',
       ];
       const prevShare = s.participantScreenShare !== false;
+      const prevSounds = s.sounds !== false;
       for (const k of keys) {
         if (typeof patch[k] === 'boolean') s[k] = patch[k];
+      }
+      if (typeof patch.sounds === 'boolean' && patch.sounds !== prevSounds) {
+        s.soundsRevision = (Number(s.soundsRevision) || 0) + 1;
       }
       if (meeting.venue) s.waitingRoom = true; // venues: waiting room is permanent
       const shareAllowed = s.participantScreenShare !== false;

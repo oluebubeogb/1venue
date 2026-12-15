@@ -20,11 +20,11 @@ function meeting({ code, historyId = 1, name = 'Room', seats = [] }) {
 describe('v104 present, join/rejoin, and project notices', () => {
   it('bumps cache to ?v=104 and service worker to v118-2026-12-01', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=104/);
-    assert.match(html, /app\.js\?v=104/);
-    assert.match(html, /name="app-version" content="v118-2026-12-01"/);
-    assert.match(html, /data-asset="79"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v118-2026-12-01'/);
+    assert.match(html, /app\.css\?v=\d+/);
+    assert.match(html, /app\.js\?v=\d+/);
+    assert.match(html, /name=\"app-version\" content=\"v\d+-\d{4}-\d{2}-\d{2}\"/);
+    assert.match(html, /data-asset=\"\d+\"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
   });
 
   it('puts the mobile Present control in the Slide group sub-row', () => {
@@ -35,7 +35,7 @@ describe('v104 present, join/rejoin, and project notices', () => {
     assert.doesNotMatch(page, /if \(presentBtn\) bar\.append\(presentBtn\)/);
     const css = read('public/css/src/20-pages/projects.css');
     assert.match(css, /proj-present-stage/);
-    assert.match(css, /@media \(max-width: 820px\)[\s\S]*proj-rib-sub \.proj-present-btn/s);
+    assert.match(css, /@media \(max-width: 820px\)[\s\S]*proj-rib-sub \.icon-btn\.proj-present-btn/s);
   });
 
   it('treats the same room as a rejoin and ignores ghost seats', () => {

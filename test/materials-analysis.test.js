@@ -97,7 +97,7 @@ test('materials: upload Word / CSV / Excel, page access control, analysis cached
   } finally { await s.stop(); }
 });
 
-test('materials analysis calls Replicate Llama (Prefer: wait) and stores the parsed JSON', { skip }, async () => {
+test('materials analysis resolves retired models, calls Replicate (Prefer: wait) and stores parsed JSON', { skip }, async () => {
   const calls = [];
   const rep = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
@@ -108,7 +108,7 @@ test('materials analysis calls Replicate Llama (Prefer: wait) and stores the par
     });
   });
   await new Promise((r) => rep.listen(0, '127.0.0.1', r));
-  const s = await boot({ AI_MOCK: 'false', NOTIFY_AI_ENABLED: 'false', REPLICATE_API_TOKEN: 'r8_test', REPLICATE_API_BASE: `http://127.0.0.1:${rep.address().port}/v1` });
+  const s = await boot({ AI_MOCK: 'false', NOTIFY_AI_ENABLED: 'false', REPLICATE_API_TOKEN: 'r8_test', REPLICATE_MODEL: 'meta/llama-4-scout-instruct', REPLICATE_API_BASE: `http://127.0.0.1:${rep.address().port}/v1` });
   try {
     const a = client(s.base); await a.post('/api/signup', signupPayload());
     const f = await (await fetch(`${s.base}/api/files?purpose=content`, { method: 'POST', headers: { cookie: a.jar.header(), 'content-type': DOCX, 'x-file-name': 'plan.docx' }, body: docx(['Retreat on Friday.', 'Register by Wednesday.']) })).json();
@@ -117,12 +117,12 @@ test('materials analysis calls Replicate Llama (Prefer: wait) and stores the par
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.analysis.summary, 'A short plan.');
     assert.deepEqual(r.body.analysis.keyPoints, ['Bring a Bible', 'Register by Wednesday']);
-    assert.equal(r.body.analysis.mock, false); assert.equal(r.body.analysis.model, 'meta/llama-4-scout-instruct');
-    const llm = calls.find((c) => c.url.includes('llama-4-scout') || c.url.includes('meta-llama'));
-    assert.equal(llm.url, '/v1/models/meta/llama-4-scout-instruct/predictions');
+    assert.equal(r.body.analysis.mock, false); assert.equal(r.body.analysis.model, 'ibm-granite/granite-3.3-8b-instruct');
+    const llm = calls.find((c) => c.url.includes('granite-3.3-8b-instruct'));
+    assert.equal(llm.url, '/v1/models/ibm-granite/granite-3.3-8b-instruct/predictions');
     assert.equal(llm.auth, 'Bearer r8_test'); assert.match(llm.prefer, /^wait/);
     assert.match(llm.body.input.prompt, /Retreat on Friday/);
     assert.equal((await a.post(`/api/materials/${m.body.id}/analyse`)).body.analysis.cached, true);
-    assert.equal(calls.filter((c) => (c.url || '').includes('llama-4-scout') || (c.url || '').includes('meta-llama')).length, 1, 'stored result, no second model call');
+    assert.equal(calls.filter((c) => (c.url || '').includes('granite-3.3-8b-instruct')).length, 1, 'stored result, no second model call');
   } finally { await s.stop(); rep.close(); }
 });

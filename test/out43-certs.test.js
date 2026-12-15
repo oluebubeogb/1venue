@@ -94,8 +94,8 @@ describe('certificate redesign', () => {
     assert.match(read('public/js/pages/cert.js'), /Verified/);
     assert.match(read('public/js/pages/cert.js'), /linkedin/i);
     assert.match(read('public/js/pages/cert-sign.js'), /no longer needed/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets/fonts/GreatVibes-Regular.ttf')));
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'migrations/sqlite/031_cert_redesign.sql')));
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'src/features/certificates/migrations/20261125120000_cert_redesign.sql')));

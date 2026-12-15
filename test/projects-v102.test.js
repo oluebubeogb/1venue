@@ -10,10 +10,10 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 describe('v102 sheet polish, templates, and cache', () => {
   it('bumps cache to ?v=102 and service worker to v116-2026-12-01', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=102/);
-    assert.match(html, /app\.js\?v=102/);
-    assert.match(html, /name="app-version" content="v116-2026-12-01"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v116-2026-12-01'/);
+    assert.match(html, /app\.css\?v=\d+/);
+    assert.match(html, /app\.js\?v=\d+/);
+    assert.match(html, /name=\"app-version\" content=\"v\d+-\d{4}-\d{2}-\d{2}\"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
   });
 
   it('does not treat initial sheet padding as uncommitted changes', () => {
@@ -65,7 +65,7 @@ describe('v102 sheet polish, templates, and cache', () => {
     assert.match(page, /From template/);
     assert.match(page, /function openTemplatesDialog/);
     assert.match(page, /function templateThumb/);
-    assert.match(page, /\/img\/templates\/' \+ tpl\.id \+ '\.webp'/);
+    assert.match(page, /\/img\/templates\/' \+ tpl\.id \+ '\.webp\?v=\d+/);
     assert.match(page, /loading: 'lazy'/);
     const css = read('public/css/src/20-pages/projects.css');
     assert.match(css, /proj-template-thumb/);

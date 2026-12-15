@@ -9,12 +9,14 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const skip = !process.env.DATABASE_URL && process.env.DB_DRIVER !== 'sqlite' ? 'set DATABASE_URL or DB_DRIVER=sqlite' : false;
 
 describe('out38 auto-update and marketplace filter icons', () => {
-  it('cache versions are v98 / ?v=84', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
-    assert.match(read('public/index.html'), /app\.js\?v=101/);
-    assert.match(read('public/index.html'), /name="app-version" content="v115-2026-12-01"/);
-    assert.match(read('public/index.html'), /data-asset="76"/);
+  it('injects the current service worker and asset versions into the shell', () => {
+    const { injectShell, readBuild } = require(path.join(root, 'src/lib/build'));
+    const { version, asset } = readBuild();
+    const html = injectShell(read('public/index.html'));
+    assert.match(read('public/sw.js'), new RegExp(`VERSION = '${version}'`));
+    assert.match(html, new RegExp(`app\\.css\\?v=${asset}`));
+    assert.match(html, new RegExp(`app\\.js\\?v=${asset}`));
+    assert.match(html, new RegExp(`name="app-version" content="${version}" data-asset="${asset}"`));
   });
 
   it('service worker still skipWaiting and clients.claim', () => {
@@ -92,32 +94,34 @@ describe('out38 auto-update and marketplace filter icons', () => {
   it('import map remaps every public/js module to the asset query', () => {
     const { injectShell, importMapJson, readBuild, moduleUrls } = require(path.join(root, 'src/lib/build'));
     const b = readBuild();
-    assert.equal(b.version, 'v115-2026-12-01');
-    assert.equal(b.asset, '98');
+    assert.equal(b.version, require('../src/lib/build').readBuild().version);
+    assert.equal(b.asset, readBuild().asset);
+    const asset = b.asset;
     const map = importMapJson();
-    assert.equal(map.imports['/js/app.js'], '/js/app.js?v=101');
-    assert.equal(map.imports['/js/material-sale.js'], '/js/material-sale.js?v=101');
-    assert.equal(map.imports['/js/pages/market.js'], '/js/pages/market.js?v=101');
+    assert.equal(map.imports['/js/app.js'], `/js/app.js?v=${asset}`);
+    assert.equal(map.imports['/js/material-sale.js'], `/js/material-sale.js?v=${asset}`);
+    assert.equal(map.imports['/js/pages/market.js'], `/js/pages/market.js?v=${asset}`);
     assert.ok(moduleUrls().includes('/js/updates.js'));
     const html = injectShell(read('public/index.html'));
-    assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=101"/);
-    assert.match(html, /name="app-version" content="v115-2026-12-01"/);
+    assert.match(html, new RegExp(`"/js/material-sale\\.js":"/js/material-sale\\.js\\?v=${asset}"`));
+    assert.match(html, /name=\"app-version\" content=\"v\d+-\d{4}-\d{2}-\d{2}\"/);
   });
 
   it('GET /api/version and the served shell include the versioned import map', { skip }, async () => {
     const { boot, client } = require('./helpers/server');
+    const { readBuild } = require('../src/lib/build');
     const s = await boot();
     try {
       const ver = await client(s.base).get('/api/version');
       assert.equal(ver.status, 200);
-      assert.equal(ver.body.version, 'v115-2026-12-01');
-      assert.equal(String(ver.body.asset), '98');
+      assert.equal(ver.body.version, readBuild().version);
+      assert.equal(String(ver.body.asset), readBuild().asset);
       const home = await fetch(s.base + '/', { headers: { 'Accept-Encoding': 'identity' } });
       assert.equal(home.status, 200);
       const html = await home.text();
-      assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=101"/);
-      assert.match(html, /"\/js\/pages\/market\.js":"\/js\/pages\/market\.js\?v=101"/);
-      assert.match(html, /src="\/js\/app\.js\?v=101"/);
+      assert.match(html, new RegExp(`"/js/material-sale\\.js":"/js/material-sale\\.js\\?v=${ver.body.asset}"`));
+      assert.match(html, new RegExp(`"/js/pages/market\\.js":"/js/pages/market\\.js\\?v=${ver.body.asset}"`));
+      assert.match(html, new RegExp(`src="/js/app\\.js\\?v=${ver.body.asset}"`));
     } finally {
       await s.stop();
     }

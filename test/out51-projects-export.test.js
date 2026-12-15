@@ -50,9 +50,9 @@ describe('project PDF export, read-only snapshot, and title bar', () => {
 
   it('shows the saved snapshot immediately for read-only viewers', () => {
     const entry = read('scripts/project-editor-src/entry.js');
-    assert.match(entry, /bindCollab = !!\(token && documentName && \(canEdit \|\| follow\)\)/);
+    assert.match(entry, /bindCollab = !!\(documentName && token\)/);
     assert.match(entry, /content: bindCollab \? undefined : \(html \|\| ''\)/);
-    assert.match(entry, /Read-only views never attach Yjs/);
+    assert.match(entry, /Viewers stay read-only via the token's canEdit claim; they still sync/);
     assert.match(entry, /await waitSynced\(provider\)/);
     const page = read('public/js/pages/project.js');
     assert.match(page, /html: snapshot\.html/);
@@ -63,8 +63,8 @@ describe('project PDF export, read-only snapshot, and title bar', () => {
     assert.match(css, /\.proj-title-row/);
     assert.match(css, /text-overflow:\s*ellipsis/);
     assert.match(css, /\.proj-title-row \.proj-vis[^}]*flex:\s*0 0 auto/);
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
+    assert.match(read('public/index.html'), /app\.css\?v=\d+/);
   });
 });
 

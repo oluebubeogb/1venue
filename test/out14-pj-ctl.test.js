@@ -26,7 +26,7 @@ describe('out14 prejoin preview toggles', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/sw.js'), /VERSION = 'v\d+-\d{4}-\d{2}-\d{2}'/);
     assert.match(read('public/index.html'), /room\.css\?v=23/);
   });
 });

@@ -7,7 +7,17 @@ onMessage('hand-raised', (R, m, { roster }) => { roster(); if (m.participantId !
 onMessage(['hand-lowered', 'hands-cleared'], (R, m, { roster }) => { roster(); if (m.type === 'hands-cleared') R.hands = []; });
 onMessage('role-changed', (R, m, { roster }) => { roster(); if (m.participantId === R.me.id) { R.me.role = m.role; toast(`You are now ${m.role === 'cohost' ? 'a co-host' : m.role === 'host' ? 'the host' : 'a participant'}`, { icon: 'shield', group: 'admin' }); } });
 onMessage('host-transferred', (R, m, { roster }) => { roster(); if (m.to === R.me.id) { R.me.role = 'host'; toast('You are now the host', { icon: 'crown', group: 'admin' }); } else if (m.from === R.me.id) R.me.role = 'cohost'; });
-onMessage(['security-updated', 'security-state'], (R, m) => { R.security = { ...R.security, ...(m.security || {}) }; if (m.security?.maxParticipants) R.maxParticipants = m.security.maxParticipants; });
+onMessage(['security-updated', 'security-state'], (R, m) => {
+  const next = { ...(m.security || {}) };
+  const incomingRevision = Number(next.soundsRevision) || 0;
+  const currentRevision = Number(R.security.soundsRevision) || 0;
+  // A reconnect or overlapping settings update must not let an older sound
+  // setting overwrite the newest value already applied in this room.
+  if (incomingRevision < currentRevision) next.sounds = R.security.sounds;
+  else R.security.soundsRevision = incomingRevision;
+  R.security = { ...R.security, ...next };
+  if (m.security?.maxParticipants) R.maxParticipants = m.security.maxParticipants;
+});
 onMessage('meeting-locked', (R, m) => { R.security.locked = m.locked; toast(m.locked ? 'Room locked' : 'Room unlocked', { icon: m.locked ? 'lock' : 'unlock', group: 'admin' }); });
 onMessage('force-mute', (R, m) => { R.media.setMic(false).catch(() => {}); toast(`${m.byName || 'The host'} muted you`, { icon: 'micOff', group: 'media' }); });
 onMessage('ask-unmute', (R, m) => { confirmDlg(`${m.byName || 'The host'} is asking you to unmute.`, { ok: 'Unmute' }).then((ok) => ok && R.toggleMic(true)); });

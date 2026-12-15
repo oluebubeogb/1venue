@@ -32,14 +32,30 @@ module.exports = {
       const actor = meeting.participants.get(participantId);
       if (!actor || (actor.role !== 'host' && actor.role !== 'cohost')) return;
       meeting.wbStrokes = [];
-      broadcast(meetingCode, { type: 'wb-clear', by: participantId });
+      meeting.teamBoardDoc = { version: 2, bg: 'dots', activePage: 0, pages: [{ strokes: [], texts: [], images: [] }] };
+      broadcast(meetingCode, { type: 'wb-clear', by: participantId, doc: meeting.teamBoardDoc });
     });
 
     ctx.onWs('wb-sync', ({ participantId, meeting }) => {
       sendToParticipant(participantId, {
         type: 'wb-sync',
+        doc: meeting.teamBoardDoc || null,
         strokes: meeting.wbStrokes || [],
       });
+    });
+
+    ctx.onWs('wb-document', ({ msg, participantId, meeting, meetingCode }) => {
+      const actor = meeting.participants.get(participantId);
+      const doc = msg.doc;
+      if (!actor || actor.status !== 'ACTIVE' || !doc || !Array.isArray(doc.pages) || doc.pages.length < 1 || doc.pages.length > 50) return;
+      let serialized;
+      try { serialized = JSON.stringify(doc); } catch { return; }
+      if (serialized.length > MEMORY.timelineMaxChars) {
+        sendToParticipant(participantId, { type: 'error', error: 'This shared board is too large to sync' });
+        return;
+      }
+      meeting.teamBoardDoc = doc;
+      ctx.broadcast(meetingCode, { type: 'wb-document', doc }, participantId);
     });
   },
 };

@@ -1,6 +1,8 @@
 /** Room plugin: comments. Turn off with FEATURE_COMMENTS=false. */
 const data = require('../../venue/data');
-const { mod, active, voterKey, err, limited } = require('../../core/room-helpers');
+const { submitComment } = require('./submission');
+const { mod, active, voterKey, limited } = require('../../core/room-helpers');
+const commentError = (ctx, pid, clientId, error) => ctx.sendToParticipant(pid, { type: 'comment-error', clientId: clientId || null, error });
 
 // ------------------------------------------------------------------ comments
 function commentTarget(meeting, code) {
@@ -18,18 +20,27 @@ const commentsPlugin = {
     });
     ctx.onWs('comment-add', async ({ msg, participantId: pid, meeting, meetingCode }) => {
       const p = active(meeting, pid);
-      if (!p || limited(pid, 'comment', 1500)) return;
+      if (!p) return commentError(ctx, pid, msg.clientId, 'You are no longer connected to this meeting.');
+      const clientId = typeof msg.clientId === 'string' ? msg.clientId.slice(0, 100) : '';
+      const authorKey = voterKey(p);
+      if (limited(pid, 'comment', 1500)) return commentError(ctx, pid, msg.clientId, 'Please wait a moment before posting another comment.');
       const t = commentTarget(meeting, meetingCode);
       let moderation = null;
       const ai = require('../venue/ai');
       if (ai.status().enabled && meeting.settings && meeting.settings.aiModeration !== false) {
-        moderation = await ai.moderate(msg.body).catch(() => null);
-        if (moderation && !moderation.allowed) return err(ctx, pid, `Comment held: ${moderation.reason || 'community guidelines'}`);
+        moderation = await require('./moderation').moderateComment(ai, msg.body);
+        if (moderation && !moderation.allowed) return commentError(ctx, pid, msg.clientId, `Comment held: ${moderation.reason || 'community guidelines'}`);
       }
       try {
-        const comment = await data.addComment({ targetType: t.type, targetKey: t.key, parentId: msg.parentId || null, userId: p.userId, authorKey: voterKey(p), authorName: p.name, body: msg.body, moderation });
-        broadcast(meetingCode, { type: 'comment-new', comment: { ...comment, mine: false } });
-      } catch (e) { err(ctx, pid, e.message); }
+        const comment = await submitComment({ meetingCode, authorKey, clientId, targetType: t.type, targetKey: t.key, parentId: msg.parentId || null, userId: p.userId, authorName: p.name, body: msg.body, moderation });
+        if (!clientId) {
+          // Compatibility for older clients that don't send a request id.
+          broadcast(meetingCode, { type: 'comment-new', comment });
+          return;
+        }
+        ctx.sendToParticipant(pid, { type: 'comment-saved', clientId, comment });
+        broadcast(meetingCode, { type: 'comment-new', comment }, pid);
+      } catch (e) { commentError(ctx, pid, msg.clientId, e.message); }
     });
     ctx.onWs('comment-like', async ({ msg, participantId: pid, meeting, meetingCode }) => {
       const p = active(meeting, pid);

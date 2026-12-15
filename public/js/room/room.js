@@ -561,6 +561,14 @@ Object.assign(Room.prototype, {
     this.recorder = new LocalRecorder(this.media); this.recorder.onChange = () => { this.paintHead(); refreshBar(); this.panel.refresh(); };
     this.tools = buildTools(this);
     this.panel = createPanel(this);
+    api(`/api/rooms/${encodeURIComponent(this.code)}/comments`, { headers: this.headers() })
+      .then((result) => {
+        const rows = result.comments || [];
+        const ids = new Set(rows.map((c) => String(c.id)));
+        this.data.comments = [...rows, ...this.data.comments.filter((c) => c.pending || c.failed || !ids.has(String(c.id)))];
+        this.panel.refreshComments();
+      })
+      .catch(() => {});
     this.stageR = createStage(this);
     if (!this._projectPresentBound) {
       this._projectPresentBound = true;
@@ -972,6 +980,7 @@ Object.assign(Room.prototype, {
     s.body.append(box, more);
   },
   playRoomSound(id) {
+    if (!this.isMod() && this.stage.enabled && !this.isSpeaker(this.me.id)) return toast('Room sounds are for hosts and speakers', { icon: 'volumeX', group: 'engage' });
     if (this.security.sounds === false && !this.isMod()) return toast('The host has turned off sounds', { icon: 'volumeX' });
     this.send('sound', { id });
   },
@@ -1302,6 +1311,19 @@ Object.assign(Room.prototype, {
   snapshotToTimeline() {
     const root = this.stageR && this.stageR.el;
     if (!root) return toast('Nothing visual to snapshot yet', { icon: 'camera' });
+    const boardCapture = this.stageView === 'team-board' ? this.teamBoardCapture
+      : this.stageView === 'my-board' ? this.myBoardCapture : null;
+    if (boardCapture) {
+      const boardTitle = this.stageView === 'team-board' ? 'Team board' : (this.myBoardRef?.title || 'My board');
+      Promise.resolve().then(boardCapture).then((blob) => new Promise((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the whiteboard snapshot')); reader.readAsDataURL(blob);
+      })).then((dataUrl) => {
+        if (!dataUrl || dataUrl.length < 100) throw new Error('Capture was empty');
+        this.send('screen-timeline-add', { item: { dataUrl, title: boardTitle + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } });
+        toast('Whiteboard snapshot added to the timeline', { icon: 'timeline', group: 'content' });
+      }).catch((e) => toast(e.message || 'Could not capture the whiteboard', { icon: 'alert' }));
+      return;
+    }
     const videos = [...root.querySelectorAll('video')].filter((v) => v.videoWidth > 0 && v.readyState >= 2);
     const v = videos.find((x) => x.closest('.tile.screen, .present')) || videos[0];
     let canvas;

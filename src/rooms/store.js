@@ -212,6 +212,7 @@ function getSecurityState(meeting) {
     reactions: s.reactions !== false,
     raiseHand: s.raiseHand !== false,
     sounds: s.sounds !== false,
+    soundsRevision: Number(s.soundsRevision) || 0,
     forceLayout: !!s.forceLayout,
     participantsCanInvite: !!s.participantsCanInvite,
     guestsCanInvite: !!s.guestsCanInvite,

@@ -269,6 +269,7 @@ function scriptureView(R, corpus = 'bible') {
   const draft = () => (isQuran ? R.quranDraft : R.bibleDraft) || '';
   const setDraft = (v) => { if (isQuran) R.quranDraft = v; else R.bibleDraft = v; };
   const trIdOf = () => R.corpusTr(corpus);
+  let resolvedQuery = '', resolvedReference = '';
   const ref = h('input', { class: 'input sm grow', placeholder: isQuran ? 'Al-Ikhlas, Al-Fatihah 1, 2:255, family\u2026' : 'John 3:16, family, hope, \u201ca man shall leave\u2026\u201d', value: draft(), 'aria-label': isQuran ? 'Ayah or topic' : 'Verse or topic', oninput: (e) => { setDraft(e.target.value); } });
   const tr = translationSelect(shared ? R.scrTr() : trIdOf(), (v) => {
     if (shared && canShow) R.showScripture(shared.reference, { translation: v }); // live: everyone follows
@@ -277,7 +278,21 @@ function scriptureView(R, corpus = 'bible') {
   }, { compact: true, corpus });
   const ib = (ic, label, run, cls = '') => h('button', { class: `scr-ib ${cls}`, type: 'button', title: label, 'data-tip': label, 'aria-label': label, onclick: run, html: icon(ic, { size: 15 }) });
   const out = h('div', { class: 'scripture-preview scr-read' });
-  const showNow = () => { const q = ref.value.trim() || shared?.reference; if (q) R.showScripture(q, { translation: trIdOf(), mode: shared?.mode || 'side' }); };
+  const showNow = async () => {
+    const q = ref.value.trim() || shared?.reference;
+    if (!q) return;
+    let reference = resolvedQuery === q ? resolvedReference : '';
+    if (!reference) {
+      try {
+        const passage = await api(`/api/books/passage?ref=${encodeURIComponent(q)}&t=${encodeURIComponent(trIdOf())}`);
+        reference = passage.reference || q;
+      } catch {
+        toast('Preview a scripture reference first, then share it with everyone.', { icon: 'bookOpen', group: 'faith' });
+        return;
+      }
+    }
+    R.showScripture(reference, { translation: trIdOf(), mode: shared?.mode || 'side' });
+  };
   function openHit(x) {
     ref.value = x.reference || x; setDraft(ref.value); preview();
   }
@@ -314,6 +329,7 @@ function scriptureView(R, corpus = 'bible') {
     const trId = trIdOf();
     try {
       const p = await api(`/api/books/passage?ref=${encodeURIComponent(q)}&t=${trId}`);
+      resolvedQuery = q; resolvedReference = p.reference || q;
       const head = h('div', { class: 'row between', style: { alignItems: 'center', gap: '.4rem' } },
         h('b', { class: 'small' }, `${p.reference} \u00b7 ${p.translation?.short || ''}`),
         makeListenBtn(() => ({ verses: p.verses, lang: p.translation?.lang, translation: trId }), { headers: R.headers() }));
@@ -322,9 +338,11 @@ function scriptureView(R, corpus = 'bible') {
       try {
         const r = await api('/api/ai/scripture', { method: 'POST', headers: R.headers(), body: { query: q, translation: trId, corpus } });
         if (!(r.refs || []).length) {
+          resolvedQuery = ''; resolvedReference = '';
           out.replaceChildren(h('p', { class: 'muted small' }, 'No matching passages. Try a reference or topic like \u201cfamily\u201d, \u201chope\u201d.'));
           return;
         }
+        resolvedQuery = q; resolvedReference = r.refs[0].reference || '';
         out.replaceChildren(
           h('div', { class: 'tiny muted', style: { marginBottom: '.35rem' } }, `${isQuran ? 'Qur\u2019an' : 'Bible'} topic matches`),
           h('div', { class: 'scr-hits col', style: { gap: '.55rem' } }, ...(r.refs || []).map(hitRow)),
@@ -460,10 +478,13 @@ export function buildTools(R) {
       box.append(h('div', { class: 'tool-hero', 'data-group': 'content' }, h('b', null, 'Your personal board'), note(R.myBoardRef ? `“${R.myBoardRef.title}” · autosaves to My boards. Share it and others watch live.` : 'Only you draw on it. Pages, pencil, pen, airbrush, images and .mwb files. Share it and others watch live.'),
         h('div', { class: 'row gap-s wrap' }, btn('pen', 'Open my board', () => R.openMyBoard(), { group: 'content', cls: 'primary' }), btn(sharing ? 'eyeOff' : 'eye', sharing ? 'Stop sharing' : 'Share live', () => R.shareBoard(!sharing), { group: 'content' }), state.user ? btn('folder', 'Open saved board', () => { R.openSavedBoard(); }, { group: 'content' }) : null)));
       const others = R.boards.filter((b) => b.ownerId !== R.me.id);
-      box.append(h('div', { class: 'sec-sub' }, `Boards shared in this room (${others.length})`));
-      others.forEach((b) => box.append(h('button', { class: 'list-item', onclick: () => R.viewBoard(b.ownerId) }, h('span', { class: 'ico-tile sm', 'data-group': 'content', html: icon('board', { size: 16 }) }), h('div', { class: 'grow' }, h('b', null, `${b.name}’s board`), h('div', { class: 'tiny muted' }, 'Live · ' + timeAgo(b.at))), h('span', { html: icon('chevronRight', { size: 16 }) }))));
-      if (!others.length) box.append(note('Nobody else is sharing a board right now.'));
-      box.append(h('div', { class: 'sec-sub' }, 'Team board'), note('A board everyone in the room can draw on together.'), btn('users', 'Open team board', () => R.openTeamBoard(), { group: 'content' }));
+      const shared = h('section', { class: 'boards-layer' }, h('div', { class: 'sec-sub' }, `Boards shared in this room (${others.length})`));
+      others.forEach((b) => shared.append(h('button', { class: 'list-item', onclick: () => R.viewBoard(b.ownerId) }, h('span', { class: 'ico-tile sm', 'data-group': 'content', html: icon('board', { size: 16 }) }), h('div', { class: 'grow' }, h('b', null, `${b.name}’s board`), h('div', { class: 'tiny muted' }, 'Live · ' + timeAgo(b.at))), h('span', { html: icon('chevronRight', { size: 16 }) }))));
+      if (!others.length) shared.append(h('p', { class: 'boards-empty tiny muted' }, 'Nobody else is sharing a board right now.'));
+      const team = h('section', { class: 'boards-layer team-board-layer' },
+        h('div', { class: 'team-board-copy' }, h('div', { class: 'sec-sub' }, 'Team board'), h('p', { class: 'tiny muted' }, 'A board everyone in the room can draw on together.')),
+        btn('users', 'Open team board', () => R.openTeamBoard(), { group: 'content', cls: 'sm' }));
+      box.append(shared, team);
       return box;
     },
     present() {
@@ -585,11 +606,12 @@ export function buildTools(R) {
     sounds() {
       const box = h('div', { class: 'stack' });
       const off = R.security.sounds === false && !R.isMod();
-      add(box, h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
+      const canPlay = R.isMod() || !R.stage.enabled || R.isSpeaker(R.me.id);
+      add(box, canPlay ? h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
         h('button', { class: 'sound-play', type: 'button', disabled: off, 'aria-label': `Play ${sd.label} for everyone`, onclick: () => R.playRoomSound(sd.id) }, h('span', { class: 'em' }, sd.emoji), h('b', null, sd.label)),
-        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Preview just for me', 'aria-label': `Preview ${sd.label}`, onclick: () => playSound(sd.id, { force: true }), html: icon('headphones', { size: 14 }) })))),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Preview just for me', 'aria-label': `Preview ${sd.label}`, onclick: () => playSound(sd.id, { force: true }), html: icon('headphones', { size: 14 }) })))) : note('Room sounds are available to hosts and speakers.'),
         row(soundsMuted() ? 'volumeX' : 'volume', 'Mute sounds for me', 'Others still hear them', sw(soundsMuted(), (v) => { setSoundsMuted(v); R.panel.render(); })),
-        R.isMod() ? row('shield', 'Allow everyone to play sounds', 'Off = only hosts and moderators', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
+        R.isMod() ? row('shield', 'Allow speakers to play sounds', 'Hosts can always use sounds', sw(R.security.sounds !== false, (v) => R.send('update-security', { settings: { sounds: v } }))) : null,
         note(off ? 'The host has turned sounds off for this room.' : 'Plays for everyone in the room. One sound every few seconds per person. Tip: type “applause” or “sounds” in the command bar or chat.'));
       return box;
     },
@@ -599,7 +621,7 @@ export function buildTools(R) {
       if (R.isMod() || R.media.sharing) box.append(h('div', { class: 'row gap-s wrap' }, btn('camera', 'Snapshot stage', () => R.snapshotToTimeline(), { group: 'content', cls: 'primary' }),
         R.isMod() ? btn(tl.slideshow ? 'pause' : 'play', tl.slideshow ? 'Stop slideshow' : 'Slideshow for all', () => R.send('screen-timeline-slideshow', { on: !tl.slideshow }), { group: 'content' }) : null));
       if (!tl.items.length) box.append(note('Snapshots of shared screens and slides collect here, so late joiners can scroll back.'));
-      box.append(h('div', { class: 'tl-grid' }, tl.items.map((it, i) => h('figure', { class: `tl-item${i === tl.selected ? ' on' : ''}` }, h('img', { src: it.dataUrl, alt: it.title || 'Snapshot', loading: 'lazy', onclick: () => { R.send('screen-timeline-select', { index: i }); R.timeline.selected = i; R.timelineView = true; R.renderStage(); } }),
+      box.append(h('div', { class: 'tl-grid' }, tl.items.map((it, i) => h('figure', { class: `tl-item${i === tl.selected ? ' on' : ''}` }, h('img', { src: it.dataUrl, alt: it.title || 'Snapshot', loading: 'lazy', role: 'button', tabindex: 0, 'aria-label': `Show snapshot ${i + 1} on the main stage`, onclick: () => { R.send('screen-timeline-select', { index: i }); R.timeline.selected = i; R.timelineView = true; R.renderStage(true); R.panel.refresh('tools'); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } }),
         h('figcaption', { class: 'row' }, h('span', { class: 'grow tiny ellipsis' }, it.ownerName || ''), h('button', { class: 'icon-btn sm', 'data-tip': 'Download', onclick: () => fetch(it.dataUrl).then((r) => r.blob()).then((b) => download(`slide-${i + 1}.jpg`, b, b.type)), html: icon('download', { size: 14 }) }),
           R.isMod() ? h('button', { class: 'icon-btn sm', 'data-tip': 'Remove', onclick: () => R.send('screen-timeline-remove', { id: it.id }), html: icon('trash', { size: 14 }) }) : null)))));
       return box;
@@ -635,7 +657,7 @@ export function buildTools(R) {
         if (R.me.role === 'host') box.append(btn('sparkles', 'Open backstage', () => R.send('breakout-open-backstage', {}), { group: 'people', cls: 'block' }));
         box.append(btn('x', 'Close all rooms', () => R.send('breakout-close', {}), { cls: 'danger block' }));
         b.rooms.forEach((room) => box.append(h('div', { class: 'shade', 'data-group': 'people' }, h('div', { class: 'row' }, h('b', { class: 'grow' }, room.name + (room.backstage ? ' · ticket perk' : '')), (R.isMod() || (room.backstage && R.me.ticket && R.me.ticket.perks && R.me.ticket.perks.backstage) || !room.backstage) ? btn('login', 'Visit', () => { if (room.backstage) R.send('breakout-join', { roomId: room.id }); else R.joinBreakout && R.joinBreakout(room); }, { cls: 'xs' }) : null),
-          ...room.participantIds.map((pid) => { const p = R.p(pid); return h('div', { class: 'person' }, h('span', { class: 'grow' }, p ? p.name : pid), h('select', { class: 'input sm', onchange: (e) => R.send('breakout-move', { targetId: pid, roomId: e.target.value }) }, b.rooms.map((r) => h('option', { value: r.id, selected: r.id === room.id }, r.name)))); }))));
+          ...(room.participants || room.participantIds.map((id) => ({ id, name: R.p(id)?.name || 'Participant' }))).map((person) => { const pid = person.id; return h('div', { class: 'person' }, h('span', { class: 'grow ellipsis' }, person.name || R.p(pid)?.name || 'Participant'), h('select', { class: 'input sm', onchange: (e) => R.send('breakout-move', { targetId: pid, roomId: e.target.value }) }, b.rooms.map((r) => h('option', { value: r.id, selected: r.id === room.id }, r.name)))); }))));
       }
       return box;
     },
@@ -681,7 +703,7 @@ export function buildTools(R) {
         row('chat', 'Send chat messages', null, sw(s.chat !== false, set('chat'))),
         row('smile', 'Send reactions', null, sw(s.reactions !== false, set('reactions'))),
         row('hand', 'Raise hand', null, sw(s.raiseHand !== false, set('raiseHand'))),
-        row('music', 'Play sounds', 'Applause, drum roll… (rate-limited)', sw(s.sounds !== false, set('sounds'))),
+        row('music', 'Allow speakers to play sounds', 'Hosts can always use sounds', sw(s.sounds !== false, set('sounds'))),
         row('layout', 'Force audience view', 'Everyone follows the host’s grid / speaker / screenshare view', sw(!!s.forceLayout, (v) => { set('forceLayout')(v); if (v) R.send('force-layout', { layout: R.layout }); })),
         row('userPlus', 'Invite others', null, sw(s.participantsCanInvite !== false, set('participantsCanInvite'))),
         row('users', 'Max participants', 'Cap the room size', max),
