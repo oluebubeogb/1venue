@@ -11,14 +11,18 @@ function prune(now = Date.now()) {
 }
 
 function submitComment({ meetingCode, authorKey, clientId, ...comment }) {
-  if (!clientId) return data.addComment(comment);
+  // `authorKey` is part of the persistence payload too; it is also used in the
+  // idempotency key above, so explicitly put it back after destructuring.
+  const input = { ...comment, authorKey };
+  if (!authorKey) return Promise.reject(new Error('Could not identify the comment author.'));
+  if (!clientId) return data.addComment(input);
   prune();
   const key = `${meetingCode}:${authorKey}:${clientId}`;
   const prior = requests.get(key);
   if (prior) return prior.promise;
 
   const entry = { at: Date.now() };
-  entry.promise = data.addComment(comment).then((saved) => {
+  entry.promise = data.addComment(input).then((saved) => {
     entry.comment = saved;
     return saved;
   }).catch((error) => {
