@@ -80,8 +80,17 @@ export function createPanel(R) {
   }
   const isOpen = (id) => tab === id;
   const refresh = (area) => { badges(); if (!tab) return; if (!area || area === tab || (area === 'dm' && tab === 'chat')) render(); };
-  const seg = (items, cur, onPick) => h('div', { class: 'seg block' }, items.map(([v, l, n]) => h('button', { class: v === cur ? 'on' : '', type: 'button', onclick: () => onPick(v) }, l, n != null ? h('em', { class: 'badge', 'data-badge': v, hidden: !n }, n > 99 ? '99+' : n) : null)));
+  const seg = (items, cur, onPick) => h('div', { class: 'seg block' }, items.map(([v, l, n]) => h('button', { class: v === cur ? 'on' : '', 'data-value': v, type: 'button', onclick: () => onPick(v) }, l, n != null ? h('em', { class: 'badge', 'data-badge': v, hidden: !n }, n > 99 ? '99+' : n) : null)));
   let chatDom = { key: '', wrap: null, list: null, newBtn: null };
+  let qaListEl = null;
+  function refreshQa() {
+    badges();
+    if (!qaListEl || !body.contains(qaListEl)) return;
+    paintQaList(qaListEl);
+    const openQs = R.data.questions.filter((q) => q.status === 'open' || q.status === 'live').length;
+    const badge = body.querySelector('.engage-view .seg [data-value="qa"] .badge');
+    if (badge) { badge.hidden = !openQs; badge.textContent = openQs > 99 ? '99+' : openQs; }
+  }
 
   /* ------------------------------------------------------------ CHAT */
   function msgEl(m, { mine, name, at }) {
@@ -411,9 +420,17 @@ export function createPanel(R) {
   }
   function qaView() {
     const box = h('div', { class: 'stack' });
-    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Ask the speakers a question…', maxlength: 400, 'data-focus': '', value: R.qaDraft || '', oninput: (e) => { R.qaDraft = e.target.value; R.qaCaret = e.target.selectionStart; } });
+    const ta = h('textarea', { class: 'textarea', rows: 2, placeholder: 'Ask the speakers a question…', maxlength: 400, 'data-focus': '', oninput: (e) => { R.qaDraft = e.target.value; R.qaCaret = e.target.selectionStart; } });
+    ta.value = R.qaDraft || '';
     const anon = h('input', { type: 'checkbox' });
     box.append(h('div', { class: 'compose-card' }, ta, h('div', { class: 'row' }, h('label', { class: 'row gap-xs tiny grow' }, anon, 'Ask anonymously'), btn('send', 'Ask', () => { if (ta.value.trim()) { R.send('qa-ask', { body: ta.value.trim(), anonymous: anon.checked }); ta.value = ''; R.qaDraft = ''; R.qaCaret = 0; } }, { cls: 'sm primary', group: 'engage' }))));
+    qaListEl = h('div', { class: 'stack qa-list' });
+    paintQaList(qaListEl);
+    box.append(qaListEl);
+    return box;
+  }
+  function paintQaList(box) {
+    box.replaceChildren();
     const order = { live: 0, open: 1, answered: 2, dismissed: 3 };
     const qs = [...R.data.questions].filter((q) => q.status !== 'dismissed' || R.isMod()).sort((a, b) => (order[a.status] - order[b.status]) || ((b.priority ? 1 : 0) - (a.priority ? 1 : 0)) || (b.upvotes - a.upvotes));
     if (!qs.length) box.append(h('div', { class: 'empty sm' }, I('question', 28), h('p', null, 'No questions yet - be the first.')));
@@ -450,7 +467,6 @@ export function createPanel(R) {
         )
       ));
     });
-    return box;
   }
   function commentsView() {
     const box = h('div', { class: 'stack' });
@@ -551,7 +567,7 @@ export function createPanel(R) {
     return true;
   }
 
-  return { el, open, close, toggle, isOpen, refresh, render, appendCaption, appendChat, get tab() { return tab; }, sub };
+  return { el, open, close, toggle, isOpen, refresh, refreshQa, render, appendCaption, appendChat, get tab() { return tab; }, sub };
 }
 
 export async function compressImage(file, max = 1280, q = 0.8) {
