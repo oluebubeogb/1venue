@@ -605,7 +605,7 @@ export function buildTools(R) {
     },
     sounds() {
       const box = h('div', { class: 'stack' });
-      const off = R.security.sounds === false && !R.isMod();
+      const off = R.security.sounds === false;
       const canPlay = R.isMod() || !R.stage.enabled || R.isSpeaker(R.me.id);
       add(box, canPlay ? h('div', { class: 'sound-grid' }, SOUNDS.map((sd) => h('div', { class: 'sound-card' },
         h('button', { class: 'sound-play', type: 'button', disabled: off, 'aria-label': `Play ${sd.label} for everyone`, onclick: () => R.playRoomSound(sd.id) }, h('span', { class: 'em' }, sd.emoji), h('b', null, sd.label)),

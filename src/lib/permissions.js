@@ -97,6 +97,8 @@ const DEFAULT_MEETING_SETTINGS = {
   raiseHand: true,
   participantsCanInvite: false,
   guestsCanInvite: false,
+  sounds: true,
+  soundsRevision: 0,
 };
 
 function clone(obj) {

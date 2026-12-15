@@ -973,7 +973,7 @@ Object.assign(Room.prototype, {
   },
   playRoomSound(id) {
     if (!this.isMod() && this.stage.enabled && !this.isSpeaker(this.me.id)) return toast('Room sounds are for hosts and speakers', { icon: 'volumeX', group: 'engage' });
-    if (this.security.sounds === false && !this.isMod()) return toast('The host has turned off sounds', { icon: 'volumeX' });
+    if (this.security.sounds === false) return toast('The host has turned off sounds', { icon: 'volumeX' });
     this.send('sound', { id });
   },
 });
